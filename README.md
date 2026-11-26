@@ -175,6 +175,8 @@ The TUI opens on Search. The search bar and Search / Trending tabs share the top
 
 Click the search box, Search or Trending tab, category tabs, or a result row. Scroll over results or downloads to move through the list.
 
+Click a result or leave the search box with `Esc`, then press `d` to download the highlighted torrent. The Downloads panel shows progress, and the status line reports startup and errors.
+
 To remove a completed download, click its row or press `F2` and use the arrow keys to select it. Press `Delete` to stop seeding and remove it from Pirata’s download list. The downloaded files stay on disk.
 
 Keys:

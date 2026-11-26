@@ -166,6 +166,7 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
             }
             Some(MouseTarget::Results | MouseTarget::Result(_)) => {
                 app.download_selection = None;
+                app.input_mode = InputMode::Normal;
                 app.select_page(delta);
             }
             _ => {}
@@ -232,7 +233,10 @@ async fn handle_term(app: &mut App, event: Event) {
     if app.show_detail {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => app.show_detail = false,
-            KeyCode::Char('d') => app.download_selected(),
+            KeyCode::Char('d') => {
+                app.show_detail = false;
+                app.download_selected();
+            }
             KeyCode::Char('c') | KeyCode::Char('y') => app.copy_magnet(),
             _ => {}
         }
@@ -249,6 +253,9 @@ async fn handle_term(app: &mut App, event: Event) {
             KeyCode::Down | KeyCode::Char('j') => app.move_download_selection(1),
             KeyCode::Up | KeyCode::Char('k') => app.move_download_selection(-1),
             KeyCode::Delete => app.remove_selected_download().await,
+            KeyCode::Char('d') => {
+                app.status = "Press Esc or click a result, then press d to download".into();
+            }
             KeyCode::Char('q') => app.should_quit = true,
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 app.should_quit = true
@@ -360,6 +367,38 @@ mod tests {
             app.show_help = false;
             app.category = app::Category::All;
         }
+    }
+
+    #[tokio::test]
+    async fn scrolling_results_from_search_editing_enables_the_download_shortcut() {
+        let mut app = app::tests::test_app();
+        app.apply_results(
+            app.generation,
+            View::Search,
+            app::Category::All,
+            Ok(vec![app::tests::torrent("1", "Example", "200")]),
+        );
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+        assert!(app.input_mode == InputMode::Editing);
+
+        handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::ScrollDown,
+                column: 10,
+                row: 9,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        handle_term(
+            &mut app,
+            Event::Key(event::KeyEvent::from(KeyCode::Char('d'))),
+        )
+        .await;
+        assert!(app.query.is_empty());
+        assert!(app.status.contains("Torrent session unavailable"));
     }
 
     #[tokio::test]

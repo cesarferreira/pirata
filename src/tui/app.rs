@@ -517,12 +517,12 @@ impl App {
         let name = torrent.name.clone();
         let request = DownloadRequest::from_torrent(torrent);
 
-        if self
-            .downloads
-            .get(&id)
-            .is_some_and(|download| download.error.is_none())
-        {
-            self.status = format!("Already downloading: {name}");
+        if let Some(download) = self.downloads.get(&id).filter(|item| item.error.is_none()) {
+            self.status = if download.done {
+                format!("Already downloaded: {name}")
+            } else {
+                format!("{}: {name}", download.status)
+            };
             return;
         }
         let Some(manager) = self.manager.clone() else {
@@ -542,7 +542,7 @@ impl App {
                 status: "Resolving metadata",
             },
         );
-        self.status = format!("Downloading → {}", self.output_dir.display());
+        self.status = format!("Resolving metadata: {name}");
         spawn_download(manager, request, self.tx.clone());
     }
 
@@ -607,6 +607,7 @@ impl App {
 
     pub fn on_download_error(&mut self, id: String, err: String) {
         if let Some(download) = self.downloads.get_mut(&id) {
+            self.status = format!("Download failed: {err}");
             download.error = Some(err);
         }
     }
@@ -698,7 +699,7 @@ pub(super) mod tests {
         )
     }
 
-    fn torrent(id: &str, name: &str, category: &str) -> Torrent {
+    pub(in crate::tui) fn torrent(id: &str, name: &str, category: &str) -> Torrent {
         Torrent {
             id: id.into(),
             name: name.into(),

@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 - Add mouse navigation to the terminal UI.
 - Place the Search and Trending tabs beside the search box.
+- Enable download shortcuts when scrolling results and show download failures in the status line.
 - Allow completed downloads to be removed from the list while keeping their files.
 
 ## [0.2.0] - 2026-11-01
