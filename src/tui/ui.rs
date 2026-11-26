@@ -53,9 +53,9 @@ fn tab_target(
 
 pub fn render(frame: &mut Frame, app: &mut App) {
     app.mouse_targets.clear();
-    let has_downloads = !app.downloads.is_empty();
-    let dl_height = if has_downloads {
-        (app.downloads.len().min(6) as u16) + 2
+    let show_downloads = !app.downloads.is_empty() || app.input_mode == InputMode::Downloads;
+    let dl_height = if show_downloads {
+        (app.downloads.len().clamp(1, 6) as u16) + 2
     } else {
         0
     };
@@ -84,7 +84,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     render_view_tabs(frame, app, views);
     render_tabs(frame, app, chunks[1]);
     render_results(frame, app, chunks[2]);
-    if has_downloads {
+    if show_downloads {
         render_downloads(frame, app, chunks[3]);
     }
     render_footer(frame, app, chunks[4]);
@@ -331,6 +331,11 @@ fn render_downloads(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
+    if app.downloads.is_empty() {
+        frame.render_widget(Paragraph::new(" No downloads").fg(MUTED), inner);
+        return;
+    }
+
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints(vec![Constraint::Length(1); inner.height as usize])
@@ -417,9 +422,11 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
         spans.extend(hint("Enter", "search"));
         spans.extend(hint("Esc", "cancel"));
         spans.extend(hint("⌫", "delete"));
-    } else if app.download_selection.is_some() {
-        spans.extend(hint("↑↓/jk", "move"));
-        spans.extend(hint("⌫/Del", "remove completed (keep files)"));
+    } else if app.input_mode == InputMode::Downloads {
+        if !app.downloads.is_empty() {
+            spans.extend(hint("↑↓/jk", "move"));
+            spans.extend(hint("⌫/Del", "remove completed (keep files)"));
+        }
         spans.extend(hint("Esc", "back"));
     } else {
         spans.extend(hint("↑↓/jk", "move"));

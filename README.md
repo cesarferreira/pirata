@@ -177,7 +177,7 @@ Click the search box, Search or Trending tab, category tabs, or a result row. Sc
 
 Click a result or leave the search box with `Esc`, then press `d` to download the highlighted torrent. The Downloads panel shows separate active and completed counts, and the status line reports startup and errors.
 
-To remove a completed download, click its row or press `F2` and use the arrow keys to select it. Press `Backspace` or `Delete` to stop seeding and remove it from Pirata’s download list. The downloaded files stay on disk.
+To remove a completed download, click its row or press `F2` and use the arrow keys to select it. Press `Backspace` or `Delete` to stop seeding and remove it from Pirata’s download list. The downloaded files stay on disk. You can remove more entries without pressing `F2` again. Press `Esc` to return to results.
 
 Keys:
 

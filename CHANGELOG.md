@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 - Enable download shortcuts when scrolling results and show download failures in the status line.
 - Show separate active and completed download counts.
 - Remove completed downloads from the list with Backspace or Delete while keeping their files.
+- Keep the Downloads pane focused after removing an entry.
 
 ## [0.2.0] - 2026-11-01
 

@@ -112,6 +112,8 @@ pub enum InputMode {
     Normal,
     /// Typing in the search box.
     Editing,
+    /// Navigating the downloads list, including when it is empty.
+    Downloads,
 }
 
 /// A download in flight, keyed by torrent id in [`App::downloads`].
@@ -470,6 +472,7 @@ impl App {
     }
 
     pub fn move_download_selection(&mut self, delta: isize) {
+        self.input_mode = InputMode::Downloads;
         let order = self.download_order();
         let current = order
             .iter()
@@ -479,12 +482,12 @@ impl App {
                 .map_or(0, |index| index.saturating_add_signed(delta))
                 .min(order.len() - 1);
             self.download_selection = Some(order[index].to_owned());
-            self.input_mode = InputMode::Normal;
         }
     }
 
     pub async fn remove_selected_download(&mut self) {
         let Some(id) = self.download_selection.clone() else {
+            self.status = "No download selected".into();
             return;
         };
         if !self
@@ -497,13 +500,26 @@ impl App {
         }
         let Some(manager) = &self.manager else { return };
         match manager.remove_completed(&id).await {
-            Ok(()) => {
-                self.downloads.remove(&id);
-                self.download_selection = None;
-                self.status = "Removed from downloads. Files kept.".into();
-            }
+            Ok(()) => self.on_download_removed(&id),
             Err(error) => self.status = format!("Removal failed: {error:#}"),
         }
+    }
+
+    fn on_download_removed(&mut self, id: &str) {
+        let order = self.download_order();
+        self.download_selection = order
+            .iter()
+            .position(|item| *item == id)
+            .and_then(|index| {
+                order.get(index + 1).or_else(|| {
+                    index
+                        .checked_sub(1)
+                        .and_then(|previous| order.get(previous))
+                })
+            })
+            .map(|next| (*next).to_owned());
+        self.downloads.remove(id);
+        self.status = "Removed from downloads. Files kept.".into();
     }
 
     /// Start downloading the highlighted torrent, or update the status if it is
@@ -886,6 +902,23 @@ pub(super) mod tests {
         assert_eq!(app.cursor, 4);
         app.input_backspace();
         assert_eq!(app.query, "caf");
+    }
+
+    #[test]
+    fn removing_downloads_keeps_focus_and_selects_a_neighbor() {
+        let mut app = test_app();
+        for id in ["a", "b", "c"] {
+            app.on_progress(id.into(), id.into(), 100, 100, 0.0, true);
+        }
+        app.move_download_selection(0);
+        app.move_download_selection(1);
+        app.on_download_removed("b");
+        assert_eq!(app.download_selection.as_deref(), Some("c"));
+        app.on_download_removed("c");
+        assert_eq!(app.download_selection.as_deref(), Some("a"));
+        app.on_download_removed("a");
+        assert!(app.download_selection.is_none());
+        assert!(app.input_mode == InputMode::Downloads);
     }
 
     #[test]

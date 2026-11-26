@@ -183,6 +183,9 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
         }
         Some(MouseTarget::View(view)) => {
             app.download_selection = None;
+            if app.input_mode == InputMode::Downloads {
+                app.input_mode = InputMode::Normal;
+            }
             app.set_view(view);
         }
         Some(MouseTarget::Category(category)) => {
@@ -196,7 +199,7 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
             app.table_state.select(Some(index));
         }
         Some(MouseTarget::Download(id)) => {
-            app.input_mode = InputMode::Normal;
+            app.input_mode = InputMode::Downloads;
             app.download_selection = Some(id);
         }
         _ => {}
@@ -247,9 +250,12 @@ async fn handle_term(app: &mut App, event: Event) {
         app.move_download_selection(0);
         return;
     }
-    if app.download_selection.is_some() {
-        match key.code {
-            KeyCode::Esc => app.download_selection = None,
+    match app.input_mode {
+        InputMode::Downloads => match key.code {
+            KeyCode::Esc => {
+                app.download_selection = None;
+                app.input_mode = InputMode::Normal;
+            }
             KeyCode::Down | KeyCode::Char('j') => app.move_download_selection(1),
             KeyCode::Up | KeyCode::Char('k') => app.move_download_selection(-1),
             KeyCode::Backspace | KeyCode::Delete => app.remove_selected_download().await,
@@ -261,11 +267,7 @@ async fn handle_term(app: &mut App, event: Event) {
                 app.should_quit = true
             }
             _ => {}
-        }
-        return;
-    }
-
-    match app.input_mode {
+        },
         InputMode::Editing => match key.code {
             KeyCode::Esc => app.input_mode = InputMode::Normal,
             KeyCode::Enter => {
@@ -414,6 +416,26 @@ mod tests {
         handle_term(&mut app, backspace).await;
         assert_eq!(app.status, "Only completed downloads can be removed");
         assert!(app.downloads.contains_key("1"));
+    }
+
+    #[tokio::test]
+    async fn escape_leaves_an_empty_downloads_pane() {
+        let mut app = app::tests::test_app();
+        handle_term(&mut app, Event::Key(event::KeyEvent::from(KeyCode::F(2)))).await;
+        assert!(app.input_mode == InputMode::Downloads);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+        let view: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(view.contains("No downloads"));
+        handle_term(&mut app, Event::Key(event::KeyEvent::from(KeyCode::Esc))).await;
+        assert!(app.input_mode == InputMode::Normal);
     }
 
     #[tokio::test]
