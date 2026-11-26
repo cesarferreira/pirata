@@ -276,6 +276,14 @@ impl Store {
         Ok(())
     }
 
+    pub fn forget(&self, record: &Record) -> Result<()> {
+        fs::remove_file(self.record_path(&record.info_hash))?;
+        // The record controls resume. Cached metadata can be discarded after it is gone.
+        let _ = fs::remove_file(self.torrent_path(record));
+        sync_directory(&self.layout.state)?;
+        Ok(())
+    }
+
     pub fn torrent_path(&self, record: &Record) -> PathBuf {
         self.layout
             .state

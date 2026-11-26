@@ -86,6 +86,29 @@ impl DownloadManager {
             .collect())
     }
 
+    pub(crate) async fn remove_completed(&self, id: &str) -> Result<()> {
+        let records = self.store.records()?;
+        let mut matches = records.iter().filter(|record| record.id == id);
+        let record = matches.next().context("download record not found")?;
+        if matches.next().is_some() || record.phase != Phase::Completed {
+            bail!("expected one completed download record");
+        }
+        let hash = record.info_hash.clone();
+        {
+            let mut active = self.active.lock().expect("download reservation lock");
+            if active.contains_key(&hash) {
+                bail!("this torrent is still active in Pirata");
+            }
+            active.insert(hash.clone(), 0);
+        }
+        let _claim = Claim {
+            active: &self.active,
+            hash,
+        };
+        self.detach(record).await?;
+        self.store.forget(record)
+    }
+
     pub async fn shutdown(&self) {
         self.session.stop().await;
     }

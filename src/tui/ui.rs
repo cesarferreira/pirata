@@ -25,7 +25,34 @@ const TEXT: Color = Color::Rgb(0xEC, 0xEC, 0xEC);
 const BROWN: Color = Color::Rgb(0xCB, 0xA1, 0x72);
 const SEL_BG: Color = Color::Rgb(0x24, 0x2C, 0x36);
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MouseTarget {
+    Search,
+    View(View),
+    Category(Category),
+    Results,
+    Result(usize),
+    Downloads,
+    Download(String),
+}
+
+fn tab_target(
+    app: &mut App,
+    inner: Rect,
+    spans: &[Span<'_>],
+    label: &Span<'_>,
+    target: MouseTarget,
+) {
+    let offset = spans.iter().map(Span::width).sum::<usize>() as u16;
+    let width = (label.width() as u16).min(inner.width.saturating_sub(offset));
+    if width > 0 && inner.height > 0 {
+        app.mouse_targets
+            .push((Rect::new(inner.x + offset, inner.y, width, 1), target));
+    }
+}
+
 pub fn render(frame: &mut Frame, app: &mut App) {
+    app.mouse_targets.clear();
     let has_downloads = !app.downloads.is_empty();
     let dl_height = if has_downloads {
         (app.downloads.len().min(6) as u16) + 2
@@ -41,10 +68,11 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             Constraint::Length(3),
             Constraint::Min(5),
             Constraint::Length(dl_height),
-            Constraint::Length(1),
+            Constraint::Length(2),
         ])
         .split(frame.area());
 
+    app.mouse_targets.push((chunks[0], MouseTarget::Search));
     render_header(frame, app, chunks[0]);
     render_view_tabs(frame, app, chunks[1]);
     render_tabs(frame, app, chunks[2]);
@@ -98,7 +126,7 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
     }
 }
 
-fn render_view_tabs(frame: &mut Frame, app: &App, area: Rect) {
+fn render_view_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -121,12 +149,14 @@ fn render_view_tabs(frame: &mut Frame, app: &App, area: Rect) {
         } else {
             Style::default().fg(TEXT)
         };
-        spans.push(Span::styled(format!(" {} ", view.title()), style));
+        let label = Span::styled(format!(" {} ", view.title()), style);
+        tab_target(app, inner, &spans, &label, MouseTarget::View(*view));
+        spans.push(label);
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), inner);
 }
 
-fn render_tabs(frame: &mut Frame, app: &App, area: Rect) {
+fn render_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
     let categories_apply = app.view == View::Search;
     let block = Block::default()
         .borders(Borders::ALL)
@@ -155,7 +185,11 @@ fn render_tabs(frame: &mut Frame, app: &App, area: Rect) {
         } else {
             Style::default().fg(MUTED)
         };
-        spans.push(Span::styled(format!(" {} ", cat.title()), style));
+        let label = Span::styled(format!(" {} ", cat.title()), style);
+        if categories_apply {
+            tab_target(app, inner, &spans, &label, MouseTarget::Category(*cat));
+        }
+        spans.push(label);
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), inner);
 }
@@ -245,6 +279,7 @@ fn render_results(frame: &mut Frame, app: &mut App, area: Rect) {
         Constraint::Length(14),
     ];
 
+    let inner = block.inner(area);
     let table = Table::new(rows, widths)
         .header(header)
         .block(block)
@@ -258,16 +293,28 @@ fn render_results(frame: &mut Frame, app: &mut App, area: Rect) {
         .column_spacing(1);
 
     frame.render_stateful_widget(table, area, &mut app.table_state);
+    app.mouse_targets.push((area, MouseTarget::Results));
+    let offset = app.table_state.offset();
+    for row in 0..inner.height.saturating_sub(2) {
+        let index = offset + row as usize;
+        if index >= app.results.len() {
+            break;
+        }
+        app.mouse_targets.push((
+            Rect::new(inner.x, inner.y + 2 + row, inner.width, 1),
+            MouseTarget::Result(index),
+        ));
+    }
 }
 
-fn render_downloads(frame: &mut Frame, app: &App, area: Rect) {
+fn render_downloads(frame: &mut Frame, app: &mut App, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(BROWN))
         .title(Span::styled(
             format!(
-                " Downloads · {} active → {} ",
+                " Downloads [F2] · {} active → {} ",
                 app.active_downloads(),
                 app.output_dir.display()
             ),
@@ -281,24 +328,27 @@ fn render_downloads(frame: &mut Frame, app: &App, area: Rect) {
         .constraints(vec![Constraint::Length(1); inner.height as usize])
         .split(inner);
 
-    let mut downloads = app.downloads.values().collect::<Vec<_>>();
-    downloads.sort_by_key(|download| {
-        (
-            if download.error.is_some() {
-                1
-            } else if download.done {
-                2
-            } else {
-                0
-            },
-            download.name.as_str(),
-        )
-    });
-    for (download, row) in downloads
+    app.mouse_targets.push((area, MouseTarget::Downloads));
+    let order = app
+        .download_order()
         .into_iter()
-        .take(inner.height as usize)
-        .zip(rows.iter())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let height = inner.height as usize;
+    let mut offset = app.download_offset.min(order.len().saturating_sub(height));
+    if let Some(index) = order
+        .iter()
+        .position(|id| Some(id) == app.download_selection.as_ref())
     {
+        offset = offset.min(index).max((index + 1).saturating_sub(height));
+    } else {
+        offset = 0;
+    }
+    app.download_offset = offset;
+    for (id, row) in order.into_iter().skip(offset).zip(rows.iter()) {
+        let selected = app.download_selection.as_ref() == Some(&id);
+        let download = &app.downloads[&id];
+        app.mouse_targets.push((*row, MouseTarget::Download(id)));
         let ratio = if download.total > 0 {
             (download.downloaded as f64 / download.total as f64).clamp(0.0, 1.0)
         } else {
@@ -324,6 +374,11 @@ fn render_downloads(frame: &mut Frame, app: &App, area: Rect) {
             HIGHLIGHT
         } else {
             PRIMARY
+        };
+        let label = if selected {
+            format!("▶ {label}")
+        } else {
+            label
         };
         let gauge = Gauge::default()
             .gauge_style(Style::default().fg(color).bg(SEL_BG))
@@ -354,6 +409,10 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
         spans.extend(hint("Enter", "search"));
         spans.extend(hint("Esc", "cancel"));
         spans.extend(hint("⌫", "delete"));
+    } else if app.download_selection.is_some() {
+        spans.extend(hint("↑↓/jk", "move"));
+        spans.extend(hint("Del", "remove completed (keep files)"));
+        spans.extend(hint("Esc", "back"));
     } else {
         spans.extend(hint("↑↓/jk", "move"));
         spans.extend(hint("←→", "category"));
@@ -369,17 +428,21 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
         spans.extend(hint("d", "download"));
         spans.extend(hint("c", "copy magnet"));
         spans.extend(hint("Enter", "details"));
+        if !app.downloads.is_empty() {
+            spans.extend(hint("F2", "downloads"));
+        }
         spans.extend(hint("?", "help"));
         spans.extend(hint("q", "quit"));
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    let rows = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).split(area);
+    frame.render_widget(Paragraph::new(Line::from(spans)), rows[0]);
 
     let status_line = Line::from(vec![Span::styled(
         format!("{}  ", app.status),
         Style::default().fg(ACCENT),
     )])
-    .alignment(Alignment::Right);
-    frame.render_widget(Paragraph::new(status_line), area);
+    .alignment(Alignment::Left);
+    frame.render_widget(Paragraph::new(status_line), rows[1]);
 }
 
 fn render_detail(frame: &mut Frame, app: &App) {
@@ -478,7 +541,7 @@ fn render_detail(frame: &mut Frame, app: &App) {
 }
 
 fn render_help(frame: &mut Frame) {
-    let area = centered_rect(56, 62, frame.area());
+    let area = centered_rect(74, 80, frame.area());
     frame.render_widget(Clear, area);
 
     let key = |binding: &'static str, description: &'static str| -> Line<'static> {
@@ -499,6 +562,8 @@ fn render_help(frame: &mut Frame) {
         key("t", "switch Search / Trending"),
         key("← →", "previous / next category"),
         key("d", "download the selected torrent"),
+        key("F2", "focus downloads"),
+        key("Delete", "remove a completed download (keep files)"),
         key("c  or  y", "copy magnet link to clipboard"),
         key("r", "refresh current view"),
         key("?", "toggle this help"),

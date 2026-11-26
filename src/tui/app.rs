@@ -175,6 +175,9 @@ pub struct App {
     /// Monotonic request id; only the newest fetch is allowed to land.
     pub generation: u64,
 
+    pub mouse_targets: Vec<(ratatui::layout::Rect, super::ui::MouseTarget)>,
+    pub download_selection: Option<String>,
+    pub download_offset: usize,
     pub downloads: std::collections::HashMap<String, Download>,
     /// Whether the torrent detail popup is open.
     pub show_detail: bool,
@@ -219,6 +222,9 @@ impl App {
             loading: false,
             status: "Type a query and press Enter — or pick a category with ← / →".into(),
             generation: 0,
+            mouse_targets: Vec::new(),
+            download_selection: None,
+            download_offset: 0,
             downloads: std::collections::HashMap::new(),
             show_detail: false,
             show_help: false,
@@ -433,12 +439,71 @@ impl App {
     }
 
     pub fn toggle_view(&mut self) {
-        self.view = match self.view {
+        self.set_view(match self.view {
             View::Search => View::Trending,
             View::Trending => View::Search,
-        };
+        });
+    }
+
+    pub fn set_view(&mut self, view: View) {
+        if self.view == view {
+            return;
+        }
+        self.view = view;
         self.input_mode = InputMode::Normal;
         self.fetch();
+    }
+
+    pub fn download_order(&self) -> Vec<&str> {
+        let mut downloads = self.downloads.iter().collect::<Vec<_>>();
+        downloads.sort_by_key(|(id, download)| {
+            let group = if download.error.is_some() {
+                1
+            } else if download.done {
+                2
+            } else {
+                0
+            };
+            (group, download.name.as_str(), id.as_str())
+        });
+        downloads.into_iter().map(|(id, _)| id.as_str()).collect()
+    }
+
+    pub fn move_download_selection(&mut self, delta: isize) {
+        let order = self.download_order();
+        let current = order
+            .iter()
+            .position(|id| Some(*id) == self.download_selection.as_deref());
+        if !order.is_empty() {
+            let index = current
+                .map_or(0, |index| index.saturating_add_signed(delta))
+                .min(order.len() - 1);
+            self.download_selection = Some(order[index].to_owned());
+            self.input_mode = InputMode::Normal;
+        }
+    }
+
+    pub async fn remove_selected_download(&mut self) {
+        let Some(id) = self.download_selection.clone() else {
+            return;
+        };
+        if !self
+            .downloads
+            .get(&id)
+            .is_some_and(|download| download.done)
+        {
+            self.status = "Only completed downloads can be removed".into();
+            return;
+        }
+        let Some(manager) = &self.manager else { return };
+        match manager.remove_completed(&id).await {
+            Ok(()) => {
+                self.downloads.remove(&id);
+                self.download_selection = None;
+                self.status = "Removed from downloads. Files kept.".into();
+            }
+            Err(error) => self.status = format!("Removal failed: {error:#}"),
+        }
     }
 
     /// Start downloading the highlighted torrent, or update the status if it is
@@ -588,7 +653,7 @@ async fn load_results(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::time::Duration;

@@ -173,6 +173,10 @@ Set the download folder with `pirata setup --download-dir ~/Downloads/torrents`.
 
 The TUI opens on Search. It shows a search bar, a Search / Trending switch, category tabs, a results table, a detail popup, and per-torrent progress bars. Press `t` for Trending, the top releases from the last 48 hours. Categories stay on their own row and only filter search. It lists up to 100 results unless you pass `--limit`. Downloads run in-process with librqbit and can overlap.
 
+Click the search box, Search or Trending tab, category tabs, or a result row. Scroll over results or downloads to move through the list.
+
+To remove a completed download, click its row or press `F2` and use the arrow keys to select it. Press `Delete` to stop seeding and remove it from Pirata’s download list. The downloaded files stay on disk.
+
 Keys:
 
 | Key | Action |
@@ -188,6 +192,8 @@ Keys:
 | `d` | Download the selected torrent |
 | `c` or `y` | Copy the magnet link to the clipboard |
 | `r` | Refresh the current view |
+| `F2` | Focus the downloads list |
+| `Delete` | Remove the selected completed download from the list and keep its files |
 | `?` | Toggle the help popup |
 | `q` | Quit |
 

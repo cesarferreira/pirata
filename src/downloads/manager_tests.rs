@@ -396,3 +396,23 @@ async fn downloads_from_a_local_peer_then_promotes_and_keeps_a_seeding_handle() 
     assert_eq!(fs::read(destination.join("payload.bin")).unwrap(), data);
     assert!(!manager.store.source(&record).exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_completed_download_stops_seeding_and_keeps_its_files() {
+    let root = tempfile::tempdir().unwrap();
+    let download_root = root.path().join("downloads");
+    let first = manager(&download_root, no_reserve()).await;
+    let (request, data) = fixture(&first, root.path(), false).await;
+
+    assert!(first.remove_completed(&request.id).await.is_err());
+    let destination = first.download(request.clone(), |_| {}).await.unwrap();
+    first.remove_completed(&request.id).await.unwrap();
+    assert_eq!(first.session.with_torrents(|torrents| torrents.count()), 0);
+    assert_eq!(fs::read(destination.join("payload.bin")).unwrap(), data);
+    first.shutdown().await;
+    drop(first);
+
+    let reopened = manager(&download_root, no_reserve()).await;
+    assert!(reopened.resumable().unwrap().is_empty());
+    reopened.shutdown().await;
+}

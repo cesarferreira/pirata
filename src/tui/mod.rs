@@ -12,7 +12,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::{
+    event::{
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
+        MouseButton, MouseEvent, MouseEventKind,
+    },
+    execute,
+};
+use ratatui::layout::Position;
 use tokio::sync::mpsc::{self, UnboundedSender};
 
 use crate::cache::SearchCache;
@@ -22,6 +29,7 @@ use crate::indexer::Indexer;
 use crate::model::SearchSort;
 
 use app::{App, InputMode, Msg, View};
+use ui::MouseTarget;
 
 /// Launch the interactive TUI. Downloads are written to `output_dir`.
 pub async fn run(
@@ -72,10 +80,11 @@ pub async fn run_with_manager(
 
     let mut terminal = ratatui::init();
     let result = async {
+        execute!(std::io::stdout(), EnableMouseCapture)?;
         terminal.draw(|frame| ui::render(frame, &mut app))?;
         while let Some(msg) = rx.recv().await {
             match msg {
-                Msg::Term(event) => handle_term(&mut app, event),
+                Msg::Term(event) => handle_term(&mut app, event).await,
                 Msg::Results(generation, view, category, res) => {
                     app.apply_results(generation, view, category, res)
                 }
@@ -104,9 +113,11 @@ pub async fn run_with_manager(
     }
     .await;
 
+    let mouse_result = execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
     manager.shutdown().await;
-    result.map_err(|error| anyhow!(error))
+    result?;
+    mouse_result.map_err(|error| anyhow!(error))
 }
 
 /// Blocking-read terminal events on a dedicated thread and forward them into
@@ -114,6 +125,16 @@ pub async fn run_with_manager(
 fn spawn_input_thread(tx: UnboundedSender<Msg>) {
     std::thread::spawn(move || {
         while let Ok(event) = event::read() {
+            if let Event::Mouse(mouse) = event
+                && !matches!(
+                    mouse.kind,
+                    MouseEventKind::Down(MouseButton::Left)
+                        | MouseEventKind::ScrollUp
+                        | MouseEventKind::ScrollDown
+                )
+            {
+                continue;
+            }
             if tx.send(Msg::Term(event)).is_err() {
                 break;
             }
@@ -121,7 +142,77 @@ fn spawn_input_thread(tx: UnboundedSender<Msg>) {
     });
 }
 
-fn handle_term(app: &mut App, event: Event) {
+fn handle_mouse(app: &mut App, mouse: MouseEvent) {
+    if app.show_help || app.show_detail {
+        return;
+    }
+    let position = Position::new(mouse.column, mouse.row);
+    let target = app
+        .mouse_targets
+        .iter()
+        .rev()
+        .find(|(area, _)| area.contains(position))
+        .map(|(_, target)| target.clone());
+
+    let delta = match mouse.kind {
+        MouseEventKind::ScrollUp => -1,
+        MouseEventKind::ScrollDown => 1,
+        _ => 0,
+    };
+    if delta != 0 {
+        match target {
+            Some(MouseTarget::Downloads | MouseTarget::Download(_)) => {
+                app.move_download_selection(delta)
+            }
+            Some(MouseTarget::Results | MouseTarget::Result(_)) => {
+                app.download_selection = None;
+                app.select_page(delta);
+            }
+            _ => {}
+        }
+        return;
+    }
+    if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
+        return;
+    }
+    match target {
+        Some(MouseTarget::Search) => {
+            app.download_selection = None;
+            focus_search(app);
+        }
+        Some(MouseTarget::View(view)) => {
+            app.download_selection = None;
+            app.set_view(view);
+        }
+        Some(MouseTarget::Category(category)) => {
+            app.download_selection = None;
+            app.input_mode = InputMode::Normal;
+            app.set_category(category);
+        }
+        Some(MouseTarget::Result(index)) => {
+            app.download_selection = None;
+            app.input_mode = InputMode::Normal;
+            app.table_state.select(Some(index));
+        }
+        Some(MouseTarget::Download(id)) => {
+            app.input_mode = InputMode::Normal;
+            app.download_selection = Some(id);
+        }
+        _ => {}
+    }
+}
+
+fn focus_search(app: &mut App) {
+    app.category = app::Category::All;
+    app.input_mode = InputMode::Editing;
+    app.input_end();
+}
+
+async fn handle_term(app: &mut App, event: Event) {
+    if let Event::Mouse(mouse) = event {
+        handle_mouse(app, mouse);
+        return;
+    }
     let Event::Key(key) = event else {
         return;
     };
@@ -143,6 +234,25 @@ fn handle_term(app: &mut App, event: Event) {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => app.show_detail = false,
             KeyCode::Char('d') => app.download_selected(),
             KeyCode::Char('c') | KeyCode::Char('y') => app.copy_magnet(),
+            _ => {}
+        }
+        return;
+    }
+
+    if key.code == KeyCode::F(2) {
+        app.move_download_selection(0);
+        return;
+    }
+    if app.download_selection.is_some() {
+        match key.code {
+            KeyCode::Esc => app.download_selection = None,
+            KeyCode::Down | KeyCode::Char('j') => app.move_download_selection(1),
+            KeyCode::Up | KeyCode::Char('k') => app.move_download_selection(-1),
+            KeyCode::Delete => app.remove_selected_download().await,
+            KeyCode::Char('q') => app.should_quit = true,
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                app.should_quit = true
+            }
             _ => {}
         }
         return;
@@ -174,11 +284,7 @@ fn handle_term(app: &mut App, event: Event) {
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 app.should_quit = true;
             }
-            KeyCode::Char('/') | KeyCode::Char('i') => {
-                app.category = app::Category::All;
-                app.input_mode = InputMode::Editing;
-                app.input_end();
-            }
+            KeyCode::Char('/') | KeyCode::Char('i') => focus_search(app),
             KeyCode::Down | KeyCode::Char('j') => app.select_next(),
             KeyCode::Up | KeyCode::Char('k') => app.select_prev(),
             KeyCode::PageDown => app.select_page(10),
@@ -200,5 +306,77 @@ fn handle_term(app: &mut App, event: Event) {
             KeyCode::Esc => {}
             _ => {}
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn click(app: &mut App, column: u16, row: u16) {
+        handle_mouse(
+            app,
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn rendered_tabs_handle_clicks_and_ignore_clicks_behind_popups() {
+        let mut app = app::tests::test_app();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+        click(&mut app, 16, 4);
+        assert_eq!(app.view, View::Trending);
+
+        terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+        let generation = app.generation;
+        click(&mut app, 10, 7);
+        assert_eq!(app.generation, generation);
+        click(&mut app, 4, 4);
+        terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+        click(&mut app, 10, 7);
+        assert_eq!(app.category, app::Category::Audio);
+
+        app.show_help = true;
+        click(&mut app, 16, 4);
+        assert_eq!(app.view, View::Search);
+    }
+
+    #[tokio::test]
+    async fn downloads_can_be_scrolled_and_selected() {
+        let mut app = app::tests::test_app();
+        for index in 0..8 {
+            app.on_progress(
+                index.to_string(),
+                format!("Item {index}"),
+                100,
+                100,
+                0.0,
+                true,
+            );
+        }
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        handle_term(&mut app, Event::Key(event::KeyEvent::from(KeyCode::F(2)))).await;
+        for _ in 0..7 {
+            handle_term(&mut app, Event::Key(event::KeyEvent::from(KeyCode::Down))).await;
+        }
+        terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+        assert_eq!(app.download_selection.as_deref(), Some("7"));
+        assert_eq!(app.download_offset, 2);
+        let (area, _) = app
+            .mouse_targets
+            .iter()
+            .find(|(_, target)| *target == MouseTarget::Download("2".into()))
+            .unwrap();
+        let area = *area;
+        click(&mut app, area.x, area.y);
+        assert_eq!(app.download_selection.as_deref(), Some("2"));
     }
 }
