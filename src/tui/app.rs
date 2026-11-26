@@ -612,6 +612,13 @@ impl App {
         }
     }
 
+    pub fn completed_downloads(&self) -> usize {
+        self.downloads
+            .values()
+            .filter(|download| download.done)
+            .count()
+    }
+
     /// Number of downloads still running (not finished, no error).
     pub fn active_downloads(&self) -> usize {
         self.downloads
@@ -940,6 +947,7 @@ pub(super) mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
+        assert!(view.contains("3 active · 20 complete"));
         assert!(view.contains("Downloading-A"));
         assert!(view.contains("Downloading-B"));
         assert!(view.contains("Downloading-C"));

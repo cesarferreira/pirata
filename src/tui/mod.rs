@@ -252,7 +252,7 @@ async fn handle_term(app: &mut App, event: Event) {
             KeyCode::Esc => app.download_selection = None,
             KeyCode::Down | KeyCode::Char('j') => app.move_download_selection(1),
             KeyCode::Up | KeyCode::Char('k') => app.move_download_selection(-1),
-            KeyCode::Delete => app.remove_selected_download().await,
+            KeyCode::Backspace | KeyCode::Delete => app.remove_selected_download().await,
             KeyCode::Char('d') => {
                 app.status = "Press Esc or click a result, then press d to download".into();
             }
@@ -399,6 +399,21 @@ mod tests {
         .await;
         assert!(app.query.is_empty());
         assert!(app.status.contains("Torrent session unavailable"));
+    }
+
+    #[tokio::test]
+    async fn backspace_edits_search_or_requests_removal_based_on_focus() {
+        let mut app = app::tests::test_app();
+        app.input_insert('a');
+        let backspace = Event::Key(event::KeyEvent::from(KeyCode::Backspace));
+        handle_term(&mut app, backspace.clone()).await;
+        assert!(app.query.is_empty());
+
+        app.on_progress("1".into(), "Example".into(), 20, 100, 1.0, false);
+        handle_term(&mut app, Event::Key(event::KeyEvent::from(KeyCode::F(2)))).await;
+        handle_term(&mut app, backspace).await;
+        assert_eq!(app.status, "Only completed downloads can be removed");
+        assert!(app.downloads.contains_key("1"));
     }
 
     #[tokio::test]

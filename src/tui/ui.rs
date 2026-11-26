@@ -321,8 +321,9 @@ fn render_downloads(frame: &mut Frame, app: &mut App, area: Rect) {
         .border_style(Style::default().fg(BROWN))
         .title(Span::styled(
             format!(
-                " Downloads [F2] · {} active → {} ",
+                " Downloads [F2] · {} active · {} complete → {} ",
                 app.active_downloads(),
+                app.completed_downloads(),
                 app.output_dir.display()
             ),
             Style::default().fg(PRIMARY).bold(),
@@ -418,7 +419,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
         spans.extend(hint("⌫", "delete"));
     } else if app.download_selection.is_some() {
         spans.extend(hint("↑↓/jk", "move"));
-        spans.extend(hint("Del", "remove completed (keep files)"));
+        spans.extend(hint("⌫/Del", "remove completed (keep files)"));
         spans.extend(hint("Esc", "back"));
     } else {
         spans.extend(hint("↑↓/jk", "move"));
@@ -570,7 +571,7 @@ fn render_help(frame: &mut Frame) {
         key("← →", "previous / next category"),
         key("d", "download the selected torrent"),
         key("F2", "focus downloads"),
-        key("Delete", "remove a completed download (keep files)"),
+        key("⌫ / Delete", "remove a completed download (keep files)"),
         key("c  or  y", "copy magnet link to clipboard"),
         key("r", "refresh current view"),
         key("?", "toggle this help"),
