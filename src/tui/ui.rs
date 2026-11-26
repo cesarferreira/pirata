@@ -65,22 +65,29 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         .constraints([
             Constraint::Length(3),
             Constraint::Length(3),
-            Constraint::Length(3),
             Constraint::Min(5),
             Constraint::Length(dl_height),
             Constraint::Length(2),
         ])
         .split(frame.area());
 
-    app.mouse_targets.push((chunks[0], MouseTarget::Search));
-    render_header(frame, app, chunks[0]);
-    render_view_tabs(frame, app, chunks[1]);
-    render_tabs(frame, app, chunks[2]);
-    render_results(frame, app, chunks[3]);
+    let tabs_width = (View::ORDER
+        .iter()
+        .map(|view| view.title().len() + 2)
+        .sum::<usize>()
+        + 2 * (View::ORDER.len() - 1)
+        + 2) as u16;
+    let [search, views] =
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(tabs_width)]).areas(chunks[0]);
+    app.mouse_targets.push((search, MouseTarget::Search));
+    render_header(frame, app, search);
+    render_view_tabs(frame, app, views);
+    render_tabs(frame, app, chunks[1]);
+    render_results(frame, app, chunks[2]);
     if has_downloads {
-        render_downloads(frame, app, chunks[4]);
+        render_downloads(frame, app, chunks[3]);
     }
-    render_footer(frame, app, chunks[5]);
+    render_footer(frame, app, chunks[4]);
 
     if app.show_detail {
         render_detail(frame, app);
@@ -119,7 +126,7 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
     );
     frame.render_widget(search, area);
 
-    if editing {
+    if editing && area.width > 2 && area.height > 2 {
         let x = area.x + 4 + app.cursor as u16;
         let y = area.y + 1;
         frame.set_cursor_position((x.min(area.x + area.width.saturating_sub(2)), y));

@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 - Add mouse navigation to the terminal UI.
+- Place the Search and Trending tabs beside the search box.
 - Allow completed downloads to be removed from the list while keeping their files.
 
 ## [0.2.0] - 2026-11-01

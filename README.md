@@ -171,7 +171,7 @@ pirata tui "ubuntu 24.04" --sort seeders
 
 Set the download folder with `pirata setup --download-dir ~/Downloads/torrents`.
 
-The TUI opens on Search. It shows a search bar, a Search / Trending switch, category tabs, a results table, a detail popup, and per-torrent progress bars. Press `t` for Trending, the top releases from the last 48 hours. Categories stay on their own row and only filter search. It lists up to 100 results unless you pass `--limit`. Downloads run in-process with librqbit and can overlap.
+The TUI opens on Search. The search bar and Search / Trending tabs share the top row, above the category tabs and results. Press `t` for Trending, the top releases from the last 48 hours. Categories stay on their own row and only filter search. It lists up to 100 results unless you pass `--limit`. Downloads run in-process with librqbit and can overlap.
 
 Click the search box, Search or Trending tab, category tabs, or a result row. Scroll over results or downloads to move through the list.
 

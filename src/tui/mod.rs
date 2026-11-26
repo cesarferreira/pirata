@@ -328,24 +328,38 @@ mod tests {
     #[tokio::test]
     async fn rendered_tabs_handle_clicks_and_ignore_clicks_behind_popups() {
         let mut app = app::tests::test_app();
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
-        terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
-        click(&mut app, 16, 4);
-        assert_eq!(app.view, View::Trending);
+        for width in [44, 80] {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 24)).unwrap();
+            terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+            let row = |y| {
+                (0..width)
+                    .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                    .collect::<String>()
+            };
+            assert!(row(0).contains("Search"));
+            assert!(row(1).contains("Search") && row(1).contains("Trending"));
+            assert!(row(3).contains("Categories"));
+            click(&mut app, 4, 1);
+            assert!(app.input_mode == InputMode::Editing);
+            click(&mut app, width - 8, 1);
+            assert_eq!(app.view, View::Trending);
 
-        terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
-        let generation = app.generation;
-        click(&mut app, 10, 7);
-        assert_eq!(app.generation, generation);
-        click(&mut app, 4, 4);
-        terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
-        click(&mut app, 10, 7);
-        assert_eq!(app.category, app::Category::Audio);
+            terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+            let generation = app.generation;
+            click(&mut app, 10, 4);
+            assert_eq!(app.generation, generation);
+            click(&mut app, width - 18, 1);
+            terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+            click(&mut app, 10, 4);
+            assert_eq!(app.category, app::Category::Audio);
 
-        app.show_help = true;
-        click(&mut app, 16, 4);
-        assert_eq!(app.view, View::Search);
+            app.show_help = true;
+            click(&mut app, width - 8, 1);
+            assert_eq!(app.view, View::Search);
+            app.show_help = false;
+            app.category = app::Category::All;
+        }
     }
 
     #[tokio::test]
