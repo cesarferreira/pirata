@@ -21,6 +21,7 @@ All notable changes to this project will be documented in this file.
 - Show downloads in a table styled like Search and Trending.
 - Reuse verified piece maps to spot-check unchanged completed downloads before seeding.
 - Bound the wait for blocking torrent-engine tasks after session shutdown.
+- Stop the terminal input reader before restoring the terminal on quit.
 
 ## [0.2.0] - 2026-11-01
 

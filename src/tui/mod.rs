@@ -10,6 +10,9 @@ mod ui;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use ratatui::crossterm::{
@@ -75,9 +78,11 @@ pub async fn run_with_manager(
     app.fetch();
 
     let mut terminal = ratatui::init();
+    let stop_input = Arc::new(AtomicBool::new(false));
+    let mut input_thread = None;
     let result = async {
         execute!(std::io::stdout(), EnableMouseCapture)?;
-        spawn_input_thread(tx);
+        input_thread = Some(spawn_input_thread(tx, stop_input.clone()));
         terminal.draw(|frame| ui::render(frame, &mut app))?;
         while let Some(msg) = rx.recv().await {
             match msg {
@@ -110,6 +115,10 @@ pub async fn run_with_manager(
     }
     .await;
 
+    stop_input.store(true, Ordering::Relaxed);
+    if let Some(thread) = input_thread {
+        let _ = thread.join();
+    }
     let mouse_result = execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
     manager.shutdown().await;
@@ -117,11 +126,20 @@ pub async fn run_with_manager(
     mouse_result.map_err(|error| anyhow!(error))
 }
 
-/// Blocking-read terminal events on a dedicated thread and forward them into
-/// the async event loop's channel.
-fn spawn_input_thread(tx: UnboundedSender<Msg>) {
+/// Read terminal events on a dedicated thread with a bounded wait so the
+/// reader can stop before terminal modes are restored.
+fn spawn_input_thread(tx: UnboundedSender<Msg>, stop: Arc<AtomicBool>) -> JoinHandle<()> {
     std::thread::spawn(move || {
-        while let Ok(event) = event::read() {
+        while !stop.load(Ordering::Relaxed) {
+            match event::poll(Duration::from_millis(100)) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => break,
+            }
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let Ok(event) = event::read() else { break };
             if let Event::Mouse(mouse) = event
                 && !matches!(
                     mouse.kind,
@@ -136,7 +154,7 @@ fn spawn_input_thread(tx: UnboundedSender<Msg>) {
                 break;
             }
         }
-    });
+    })
 }
 
 fn handle_mouse(app: &mut App, mouse: MouseEvent) {
