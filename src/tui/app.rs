@@ -181,6 +181,7 @@ pub struct App {
     pub download_selection: Option<String>,
     pub download_offset: usize,
     pub downloads: std::collections::HashMap<String, Download>,
+    download_history: Vec<String>,
     /// Whether the torrent detail popup is open.
     pub show_detail: bool,
     pub show_help: bool,
@@ -212,12 +213,12 @@ impl App {
             tx,
             query,
             cursor,
-            input_mode: if has_query {
-                InputMode::Normal
+            input_mode: InputMode::Normal,
+            view: if has_query {
+                View::Search
             } else {
-                InputMode::Editing
+                View::Trending
             },
-            view: View::Search,
             category: Category::All,
             results: Vec::new(),
             table_state: TableState::default(),
@@ -228,6 +229,7 @@ impl App {
             download_selection: None,
             download_offset: 0,
             downloads: std::collections::HashMap::new(),
+            download_history: Vec::new(),
             show_detail: false,
             show_help: false,
             should_quit: false,
@@ -457,18 +459,11 @@ impl App {
     }
 
     pub fn download_order(&self) -> Vec<&str> {
-        let mut downloads = self.downloads.iter().collect::<Vec<_>>();
-        downloads.sort_by_key(|(id, download)| {
-            let group = if download.error.is_some() {
-                1
-            } else if download.done {
-                2
-            } else {
-                0
-            };
-            (group, download.name.as_str(), id.as_str())
-        });
-        downloads.into_iter().map(|(id, _)| id.as_str()).collect()
+        self.download_history
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .collect()
     }
 
     pub fn move_download_selection(&mut self, delta: isize) {
@@ -506,20 +501,55 @@ impl App {
     }
 
     fn on_download_removed(&mut self, id: &str) {
-        let order = self.download_order();
-        self.download_selection = order
-            .iter()
-            .position(|item| *item == id)
-            .and_then(|index| {
-                order.get(index + 1).or_else(|| {
-                    index
-                        .checked_sub(1)
-                        .and_then(|previous| order.get(previous))
+        if self.download_selection.as_deref() == Some(id) {
+            let order = self.download_order();
+            self.download_selection = order
+                .iter()
+                .position(|item| *item == id)
+                .and_then(|index| {
+                    order.get(index + 1).or_else(|| {
+                        index
+                            .checked_sub(1)
+                            .and_then(|previous| order.get(previous))
+                    })
                 })
-            })
-            .map(|next| (*next).to_owned());
+                .map(|next| (*next).to_owned());
+        }
         self.downloads.remove(id);
+        self.download_history.retain(|item| item != id);
         self.status = "Removed from downloads. Files kept.".into();
+    }
+
+    pub async fn clean_completed_downloads(&mut self) {
+        let ids = self
+            .download_order()
+            .into_iter()
+            .filter(|id| self.downloads[*id].done)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            self.status = "No completed downloads to clean".into();
+            return;
+        }
+        let Some(manager) = self.manager.clone() else {
+            return;
+        };
+        let mut removed = 0;
+        let mut failures = Vec::new();
+        for id in ids {
+            match manager.remove_completed(&id).await {
+                Ok(()) => {
+                    self.on_download_removed(&id);
+                    removed += 1;
+                }
+                Err(error) => failures.push(error),
+            }
+        }
+        self.status = format!("Removed {removed} completed downloads. Files kept.");
+        if let Some(error) = failures.first() {
+            self.status
+                .push_str(&format!(" {} failed. {error:#}", failures.len()));
+        }
     }
 
     /// Start downloading the highlighted torrent, or update the status if it is
@@ -546,6 +576,9 @@ impl App {
             return;
         };
 
+        if !self.downloads.contains_key(&id) {
+            self.download_history.push(id.clone());
+        }
         self.downloads.insert(
             id.clone(),
             Download {
@@ -567,6 +600,10 @@ impl App {
             return Ok(());
         };
         for request in manager.resumable()? {
+            if self.downloads.contains_key(&request.id) {
+                continue;
+            }
+            self.download_history.push(request.id.clone());
             self.downloads.insert(
                 request.id.clone(),
                 Download {
@@ -606,14 +643,17 @@ impl App {
         speed: f64,
         done: bool,
     ) {
-        let entry = self.downloads.entry(id).or_insert_with(|| Download {
-            name,
-            downloaded: 0,
-            total: 0,
-            speed: 0.0,
-            done: false,
-            error: None,
-            status: "Downloading",
+        let entry = self.downloads.entry(id.clone()).or_insert_with(|| {
+            self.download_history.push(id);
+            Download {
+                name,
+                downloaded: 0,
+                total: 0,
+                speed: 0.0,
+                done: false,
+                error: None,
+                status: "Downloading",
+            }
         });
         entry.downloaded = downloaded;
         entry.total = total;
@@ -706,6 +746,13 @@ pub(super) mod tests {
     }
 
     pub(crate) fn test_app() -> App {
+        let mut app = app_with_query(None);
+        app.view = View::Search;
+        app.input_mode = InputMode::Editing;
+        app
+    }
+
+    fn app_with_query(query: Option<String>) -> App {
         let (tx, _rx) = mpsc::unbounded_channel();
         App::new(
             Arc::new(StubIndexer),
@@ -718,8 +765,24 @@ pub(super) mod tests {
             None,
             PathBuf::from("/tmp/pirata-downloads"),
             tx,
-            None,
+            query,
         )
+    }
+
+    #[tokio::test]
+    async fn startup_loads_trending_unless_given_a_search_query() {
+        let mut app = app_with_query(None);
+        assert_eq!(app.view, View::Trending);
+        assert!(app.input_mode == InputMode::Normal);
+        app.fetch();
+        assert!(app.loading);
+        assert!(app.status.starts_with("Loading popular torrents"));
+
+        let mut app = app_with_query(Some("ubuntu".into()));
+        assert_eq!(app.view, View::Search);
+        app.fetch();
+        assert!(app.loading);
+        assert!(app.status.starts_with("Searching for \"ubuntu\""));
     }
 
     pub(in crate::tui) fn torrent(id: &str, name: &str, category: &str) -> Torrent {
@@ -913,7 +976,7 @@ pub(super) mod tests {
         app.move_download_selection(0);
         app.move_download_selection(1);
         app.on_download_removed("b");
-        assert_eq!(app.download_selection.as_deref(), Some("c"));
+        assert_eq!(app.download_selection.as_deref(), Some("a"));
         app.on_download_removed("c");
         assert_eq!(app.download_selection.as_deref(), Some("a"));
         app.on_download_removed("a");

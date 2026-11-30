@@ -84,7 +84,7 @@ Interrupted downloads resume when you reopen the TUI, repeat the download comman
 pirata resume
 ```
 
-`Ctrl-C` pauses CLI work and `q` closes the TUI. Resume metadata is kept in `.pirata/` under the download root; preserve that folder alongside your downloads. Resuming verifies the existing pieces instead of starting over. Only one Pirata instance can manage a given root at a time; parallel downloads inside the TUI and `resume` remain supported.
+`Ctrl-C` pauses CLI work and `q` closes the TUI. Resume metadata is kept in `.pirata/` under the download root; preserve that folder alongside your downloads. Resuming verifies the existing pieces instead of starting over. For completed downloads, Pirata saves the verified piece map and file metadata. On startup, unchanged files are spot-checked before seeding. A missing cache, changed files, or a failed spot check triggers a full verification. Only one Pirata instance can manage a given root at a time; parallel downloads inside the TUI and `resume` remain supported.
 
 Existing `[librqbit].download_dir` and legacy `[aria2].download_dir` settings now identify the **root** containing these folders. Existing loose files are left in place; they are not automatically adopted or moved. Changing `incomplete_dir` or `completed_dir` affects new downloads; saved downloads retain their original locations. Changing the root selects a different `.pirata/` state directory.
 
@@ -171,13 +171,19 @@ pirata tui "ubuntu 24.04" --sort seeders
 
 Set the download folder with `pirata setup --download-dir ~/Downloads/torrents`.
 
-The TUI opens on Search. The search bar and Search / Trending tabs share the top row, above the category tabs and results. Press `t` for Trending, the top releases from the last 48 hours. Categories stay on their own row and only filter search. It lists up to 100 results unless you pass `--limit`. Downloads run in-process with librqbit and can overlap.
+The TUI opens on Trending, which shows the top releases from the last 48 hours. Pass a query to open directly on Search, or press `/` to enter a query after launch. The search bar and Search / Trending tabs share the top row, above the category tabs and results. Press `t` to switch tabs. Categories stay on their own row and only filter search. The TUI lists up to 100 results unless you pass `--limit`. Downloads run in-process with librqbit and can overlap.
 
 Click the search box, Search or Trending tab, category tabs, or a result row. Scroll over results or downloads to move through the list.
 
 Click a result or leave the search box with `Esc`, then press `d` to download the highlighted torrent. The Downloads panel shows separate active and completed counts, and the status line reports startup and errors.
 
 To remove a completed download, click its row or press `F2` and use the arrow keys to select it. Press `Backspace` or `Delete` to stop seeding and remove it from Pirata’s download list. The downloaded files stay on disk. You can remove more entries without pressing `F2` again. Press `Esc` to return to results.
+
+The Downloads pane shows the most recently added items first. With the pane focused, press `x` to clean completed entries in one go. This stops seeding and removes those entries from Pirata's list while keeping the files.
+
+The Downloads table keeps names on the left and puts received bytes, total size, speed, and color-coded status in columns on the right.
+
+When Pirata reopens completed downloads, it checks them one at a time before seeding, leaving room for checks on unfinished downloads. The verification percentage tracks the local check. Transfer counters appear during **Downloading**.
 
 Keys:
 

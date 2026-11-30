@@ -7,13 +7,20 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, ManagedTorrent, Session, SessionOptions,
+    SessionPersistenceConfig, TorrentStatsState,
 };
+use tokio::sync::Semaphore;
 
-use super::hook;
 use super::store::{
-    DownloadLayout, DownloadRequest, PayloadFile, Phase, Record, Store, ensure_directory, safe_name,
+    DownloadLayout, DownloadRequest, PayloadFile, Phase, Record, Store, VerifiedPayload,
+    ensure_directory, safe_name,
 };
+use super::{completed_storage::CompletedStorageFactory, hook};
 use crate::config::{DownloadsConfig, LibrqbitConfig};
+
+pub(crate) const VERIFYING: &str = "Verifying existing data";
+pub(crate) const CHECKING_COMPLETED: &str = "Checking completed files before seeding";
+pub(crate) const SPOT_CHECKING: &str = "Spot-checking completed files";
 
 #[derive(Clone, Debug)]
 pub struct DownloadProgress {
@@ -29,6 +36,8 @@ pub struct DownloadManager {
     config: DownloadsConfig,
     session: Arc<Session>,
     active: Mutex<HashMap<String, u64>>,
+    completed_checks: Semaphore,
+    engine_state: tempfile::TempDir,
 }
 
 struct Claim<'a> {
@@ -47,22 +56,35 @@ impl Drop for Claim<'_> {
 
 impl DownloadManager {
     pub async fn new(engine: &LibrqbitConfig, config: DownloadsConfig) -> Result<Arc<Self>> {
+        Self::with_session_options(engine, config, SessionOptions::default()).await
+    }
+
+    async fn with_session_options(
+        engine: &LibrqbitConfig,
+        config: DownloadsConfig,
+        mut options: SessionOptions,
+    ) -> Result<Arc<Self>> {
         let store = Store::open(engine, &config)?;
-        // Pirata journals each torrent itself so promotion and resume share one source of truth.
-        let session = Session::new_with_opts(
-            store.layout.incomplete.clone(),
-            SessionOptions {
-                disable_dht_persistence: true,
-                ..SessionOptions::default()
-            },
-        )
-        .await
-        .context("could not initialize the torrent engine")?;
+        // The engine needs persistence to load piece maps. A fresh session database
+        // leaves torrent restoration and output paths under Pirata's control.
+        let engine_state = tempfile::Builder::new()
+            .prefix("pirata-engine-")
+            .tempdir()?;
+        options.disable_dht_persistence = true;
+        options.fastresume = true;
+        options.persistence = Some(SessionPersistenceConfig::Json {
+            folder: Some(engine_state.path().to_owned()),
+        });
+        let session = Session::new_with_opts(store.layout.incomplete.clone(), options)
+            .await
+            .context("could not initialize the torrent engine")?;
         Ok(Arc::new(Self {
             store,
             config,
             session,
             active: Mutex::new(HashMap::new()),
+            completed_checks: Semaphore::new(1),
+            engine_state,
         }))
     }
 
@@ -126,7 +148,7 @@ impl DownloadManager {
             }
             active.insert(hash.clone(), 0);
         }
-        let _claim = Claim {
+        let claim = Claim {
             active: &self.active,
             hash,
         };
@@ -137,14 +159,30 @@ impl DownloadManager {
             total: request.expected_bytes,
             speed: 0.0,
             done: false,
-            status: "Resolving metadata",
+            status: if record.phase == Phase::Completed {
+                CHECKING_COMPLETED
+            } else {
+                "Resolving metadata"
+            },
         });
 
         let cancelled = self.session.cancellation_token();
+        let mut completed = None;
+        let mut report = |update: DownloadProgress| {
+            if update.done {
+                completed = Some(update);
+            } else {
+                progress(update);
+            }
+        };
         let result = tokio::select! {
-            result = self.run(&mut record, &mut progress) => result,
+            result = self.run(&mut record, &mut report) => result,
             _ = cancelled.cancelled() => bail!("download paused; run `pirata resume` or reopen the TUI to continue"),
         };
+        drop(claim);
+        if let Some(update) = completed {
+            progress(update);
+        }
         result
     }
 
@@ -157,7 +195,24 @@ impl DownloadManager {
             let destination = self.store.destination(record);
             self.store.validate_payload(record, &destination, true)
                 .context("completed files are missing or changed; they will not be downloaded again automatically")?;
-            let handle = self.attach(record, &destination, None).await?;
+            // Keep engine initialization slots available for unfinished downloads.
+            let permit = match self.completed_checks.try_acquire() {
+                Ok(permit) => permit,
+                Err(_) => {
+                    progress(DownloadProgress {
+                        downloaded: 0,
+                        total: 0,
+                        speed: 0.0,
+                        done: false,
+                        status: "Queued to check completed files",
+                    });
+                    self.completed_checks.acquire().await?
+                }
+            };
+            let handle = self
+                .verify_completed(record, &destination, progress)
+                .await?;
+            drop(permit);
             if !handle.stats().finished {
                 bail!(
                     "completed files failed verification at {}; existing data was retained",
@@ -236,10 +291,16 @@ impl DownloadManager {
             total,
             speed: 0.0,
             done: false,
-            status: "Verifying existing data",
+            status: VERIFYING,
         });
         let handle = self
-            .attach(record, &source, Some(metadata.seen_peers))
+            .attach(
+                record,
+                &source,
+                Some(metadata.seen_peers),
+                VERIFYING,
+                progress,
+            )
             .await?;
         if !handle.stats().finished {
             self.reserve(
@@ -301,7 +362,9 @@ impl DownloadManager {
         self.session.delete(handle.id().into(), false).await?;
         drop(handle);
         let destination = self.store.promote(record)?;
-        let completed = self.attach(record, &destination, None).await?;
+        let completed = self
+            .verify_completed(record, &destination, progress)
+            .await?;
         if !completed.stats().finished {
             bail!(
                 "promoted files failed verification; incomplete data was retained at {}",
@@ -313,15 +376,82 @@ impl DownloadManager {
         self.finish(record, total, progress).await
     }
 
+    async fn verify_completed(
+        &self,
+        record: &mut Record,
+        folder: &Path,
+        progress: &mut (impl FnMut(DownloadProgress) + Send),
+    ) -> Result<Arc<ManagedTorrent>> {
+        let mut before = self.store.fingerprint(record, folder).ok();
+        let bitfield = self
+            .engine_state
+            .path()
+            .join(format!("{}.bitv", record.info_hash));
+        if let Some(saved) = &record.verified
+            && before.as_ref() == Some(&saved.files)
+            && !saved.pieces.is_empty()
+        {
+            fs::write(&bitfield, &saved.pieces)?;
+            progress(DownloadProgress {
+                downloaded: 0,
+                total: 0,
+                speed: 0.0,
+                done: false,
+                status: SPOT_CHECKING,
+            });
+            if let Ok(handle) = self
+                .attach(record, folder, None, SPOT_CHECKING, progress)
+                .await
+                && handle.stats().finished
+                && self.store.fingerprint(record, folder).ok() == before
+            {
+                return Ok(handle);
+            }
+            self.detach(record).await?;
+            before = self.store.fingerprint(record, folder).ok();
+        }
+        match fs::remove_file(&bitfield) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        progress(DownloadProgress {
+            downloaded: 0,
+            total: 0,
+            speed: 0.0,
+            done: false,
+            status: CHECKING_COMPLETED,
+        });
+        let handle = self
+            .attach(record, folder, None, CHECKING_COMPLETED, progress)
+            .await?;
+        if handle.stats().finished
+            && let Some(files) = before
+        {
+            if self.store.fingerprint(record, folder)? != files {
+                bail!("completed files changed during verification");
+            }
+            if let Ok(pieces) = fs::read(&bitfield) {
+                record.verified = Some(VerifiedPayload { files, pieces });
+                if record.phase == Phase::Completed {
+                    self.store.save(record)?;
+                }
+            }
+        }
+        Ok(handle)
+    }
+
     async fn attach(
         &self,
         record: &Record,
         folder: &Path,
         peers: Option<Vec<std::net::SocketAddr>>,
+        status: &'static str,
+        progress: &mut (impl FnMut(DownloadProgress) + Send),
     ) -> Result<Arc<ManagedTorrent>> {
         ensure_directory(folder)?;
-        self.store
-            .validate_payload(record, folder, record.phase == Phase::Completed)?;
+        let completed = folder == record.destination;
+        self.store.validate_payload(record, folder, completed)?;
         let bytes = fs::read(self.store.torrent_path(record))?;
         let handle = self
             .session
@@ -338,13 +468,42 @@ impl DownloadManager {
                             .to_owned(),
                     ),
                     initial_peers: peers,
+                    storage_factory: completed.then(|| {
+                        Box::new(CompletedStorageFactory(folder.to_owned()))
+                            as librqbit::storage::BoxStorageFactory
+                    }),
                     ..AddTorrentOptions::default()
                 }),
             )
             .await?
             .into_handle()
             .context("torrent engine returned no download handle")?;
-        handle.wait_until_initialized().await?;
+        {
+            let initialized = handle.wait_until_initialized();
+            let mut ticks = tokio::time::interval(Duration::from_millis(500));
+            tokio::pin!(initialized);
+            loop {
+                tokio::select! {
+                    biased;
+                    result = &mut initialized => {
+                        result?;
+                        break;
+                    }
+                    _ = ticks.tick() => {
+                        let stats = handle.stats();
+                        if matches!(stats.state, TorrentStatsState::Initializing) {
+                            progress(DownloadProgress {
+                                downloaded: stats.progress_bytes,
+                                total: stats.total_bytes,
+                                speed: 0.0,
+                                done: false,
+                                status,
+                            });
+                        }
+                    }
+                }
+            }
+        }
         Ok(handle)
     }
 

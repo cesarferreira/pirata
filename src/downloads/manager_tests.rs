@@ -5,23 +5,16 @@ async fn manager(root: &Path, config: DownloadsConfig) -> Arc<DownloadManager> {
     let engine = LibrqbitConfig {
         download_dir: Some(root.display().to_string()),
     };
-    let store = Store::open(&engine, &config).unwrap();
-    let session = Session::new_with_opts(
-        store.layout.incomplete.clone(),
+    DownloadManager::with_session_options(
+        &engine,
+        config,
         SessionOptions {
             disable_dht: true,
-            disable_dht_persistence: true,
             ..SessionOptions::default()
         },
     )
     .await
-    .unwrap();
-    Arc::new(DownloadManager {
-        store,
-        config,
-        session,
-        active: Mutex::new(HashMap::new()),
-    })
+    .unwrap()
 }
 
 fn no_reserve() -> DownloadsConfig {
@@ -100,6 +93,10 @@ async fn verifies_real_torrent_data_before_promotion_and_reseeds_from_completed_
     assert!(finished);
     assert_eq!(fs::read(destination.join("payload.bin")).unwrap(), data);
     let record = first.store.records().unwrap().remove(0);
+    assert!(
+        record.verified.is_some(),
+        "completion should save the verified piece map"
+    );
     assert!(!first.store.source(&record).exists());
     assert_eq!(
         first.session.with_torrents(|torrents| torrents
@@ -111,7 +108,24 @@ async fn verifies_real_torrent_data_before_promotion_and_reseeds_from_completed_
     drop(first);
     let second = manager(&download_root, no_reserve()).await;
     assert_eq!(second.resumable().unwrap().len(), 1);
-    let restored = second.download(request, |_| {}).await.unwrap();
+    let permit = second.completed_checks.acquire().await.unwrap();
+    let (status_tx, mut statuses) = tokio::sync::mpsc::unbounded_channel();
+    let restore = tokio::spawn({
+        let second = second.clone();
+        async move {
+            second
+                .download(request, |update| status_tx.send(update.status).unwrap())
+                .await
+        }
+    });
+    assert_eq!(statuses.recv().await, Some(CHECKING_COMPLETED));
+    assert_eq!(
+        statuses.recv().await,
+        Some("Queued to check completed files")
+    );
+    drop(permit);
+    assert_eq!(statuses.recv().await, Some(SPOT_CHECKING));
+    let restored = restore.await.unwrap().unwrap();
     assert_eq!(restored, destination);
     assert!(!second.store.source(&record).exists());
     second.shutdown().await;
@@ -217,6 +231,33 @@ async fn a_changed_completed_file_is_not_truncated_during_resume_verification() 
     expected.extend_from_slice(b"extra user data");
     assert!(manager.download(request, |_| {}).await.is_err());
     assert_eq!(fs::read(path).unwrap(), expected);
+    manager.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn same_size_edits_invalidate_completed_verification() {
+    let root = tempfile::tempdir().unwrap();
+    let manager = manager(&root.path().join("downloads"), no_reserve()).await;
+    let (request, data) = fixture(&manager, root.path(), false).await;
+    let destination = manager.download(request.clone(), |_| {}).await.unwrap();
+    let path = destination.join("payload.bin");
+    let mut changed = data;
+    changed[0] ^= 1;
+    fs::write(&path, &changed).unwrap();
+    fs::File::open(&path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(100))
+        .unwrap();
+
+    let mut used_cache = false;
+    let result = manager
+        .download(request, |update| {
+            used_cache |= update.status == SPOT_CHECKING
+        })
+        .await;
+    assert!(result.is_err());
+    assert!(!used_cache);
+    assert_eq!(fs::read(path).unwrap(), changed);
     manager.shutdown().await;
 }
 
@@ -338,12 +379,11 @@ async fn downloads_from_a_local_peer_then_promotes_and_keeps_a_seeding_handle() 
         download_dir: Some(root.path().join("downloads").display().to_string()),
     };
     let config = no_reserve();
-    let store = Store::open(&engine, &config).unwrap();
-    let session = Session::new_with_opts(
-        store.layout.incomplete.clone(),
+    let manager = DownloadManager::with_session_options(
+        &engine,
+        config,
         SessionOptions {
             disable_dht: true,
-            disable_dht_persistence: true,
             trackers: [reqwest::Url::parse(&tracker_url).unwrap()]
                 .into_iter()
                 .collect(),
@@ -352,12 +392,6 @@ async fn downloads_from_a_local_peer_then_promotes_and_keeps_a_seeding_handle() 
     )
     .await
     .unwrap();
-    let manager = DownloadManager {
-        store,
-        config,
-        session,
-        active: Mutex::new(HashMap::new()),
-    };
     let request = DownloadRequest::from_magnet(&format!(
         "magnet:?xt=urn:btih:{}",
         torrent.info_hash().as_string()

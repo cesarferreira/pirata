@@ -6,7 +6,6 @@ description = "Torrent CLI with a TUI-first search and download flow"
 license = "MIT"
 authors = ["Cesar Ferreira"]
 repository = "https://github.com/cesarferreira/pirata"
-homepage = "https://github.com/cesarferreira/pirata"
 readme = "README.md"
 keywords = ["torrent", "tui", "cli", "librqbit"]
 categories = ["command-line-utilities"]

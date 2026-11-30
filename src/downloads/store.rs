@@ -1,5 +1,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use fs2::FileExt;
@@ -85,10 +86,32 @@ pub(super) struct Record {
     pub magnet: String,
     pub phase: Phase,
     pub hook_done: bool,
+    #[serde(default)]
+    pub added_at: Option<SystemTime>,
     pub source: PathBuf,
     pub destination: PathBuf,
     #[serde(default)]
     pub files: Vec<PayloadFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified: Option<VerifiedPayload>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct VerifiedPayload {
+    pub files: Vec<FileFingerprint>,
+    pub pieces: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct FileFingerprint {
+    path: PathBuf,
+    len: u64,
+    modified: SystemTime,
+    created: Option<SystemTime>,
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -204,7 +227,9 @@ impl Store {
             magnet: request.magnet.clone(),
             phase: Phase::Downloading,
             hook_done: false,
+            added_at: Some(SystemTime::now()),
             files: Vec::new(),
+            verified: None,
             source,
             destination,
         };
@@ -231,13 +256,20 @@ impl Store {
                 records.push(self.read(&path)?);
             }
         }
-        records.sort_by(|a, b| a.info_hash.cmp(&b.info_hash));
+        records.sort_by(|a, b| (a.added_at, &a.info_hash).cmp(&(b.added_at, &b.info_hash)));
         Ok(records)
     }
 
     fn read(&self, path: &Path) -> Result<Record> {
-        let record: Record = serde_json::from_reader(File::open(path)?)
+        let file = File::open(path)?;
+        let mut record: Record = serde_json::from_reader(&file)
             .with_context(|| format!("cannot read download record {}", path.display()))?;
+        if record.added_at.is_none() {
+            record.added_at = file
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok();
+        }
         if magnet_hash(&record.magnet)? != record.info_hash
             || path != self.record_path(&record.info_hash)
         {
@@ -385,6 +417,30 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    pub fn fingerprint(&self, record: &Record, folder: &Path) -> Result<Vec<FileFingerprint>> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+
+        self.validate_payload(record, folder, true)?;
+        record
+            .files
+            .iter()
+            .map(|file| {
+                let metadata = fs::symlink_metadata(folder.join(&file.path))?;
+                Ok(FileFingerprint {
+                    path: file.path.clone(),
+                    len: metadata.len(),
+                    modified: metadata.modified()?,
+                    created: metadata.created().ok(),
+                    #[cfg(unix)]
+                    device: metadata.dev(),
+                    #[cfg(unix)]
+                    inode: metadata.ino(),
+                })
+            })
+            .collect()
     }
 }
 

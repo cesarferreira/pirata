@@ -58,8 +58,6 @@ pub async fn run_with_manager(
     let output_dir = manager.layout().root.clone();
 
     let (tx, mut rx) = mpsc::unbounded_channel::<Msg>();
-    spawn_input_thread(tx.clone());
-
     let mut app = App::new(
         indexer,
         cache,
@@ -67,20 +65,19 @@ pub async fn run_with_manager(
         sort,
         Some(manager.clone()),
         output_dir,
-        tx,
+        tx.clone(),
         initial_query,
     );
     if let Err(error) = app.resume_downloads() {
         manager.shutdown().await;
         return Err(error);
     }
-    if !app.query.trim().is_empty() {
-        app.fetch();
-    }
+    app.fetch();
 
     let mut terminal = ratatui::init();
     let result = async {
         execute!(std::io::stdout(), EnableMouseCapture)?;
+        spawn_input_thread(tx);
         terminal.draw(|frame| ui::render(frame, &mut app))?;
         while let Some(msg) = rx.recv().await {
             match msg {
@@ -259,6 +256,7 @@ async fn handle_term(app: &mut App, event: Event) {
             KeyCode::Down | KeyCode::Char('j') => app.move_download_selection(1),
             KeyCode::Up | KeyCode::Char('k') => app.move_download_selection(-1),
             KeyCode::Backspace | KeyCode::Delete => app.remove_selected_download().await,
+            KeyCode::Char('x') => app.clean_completed_downloads().await,
             KeyCode::Char('d') => {
                 app.status = "Press Esc or click a result, then press d to download".into();
             }
@@ -416,6 +414,13 @@ mod tests {
         handle_term(&mut app, backspace).await;
         assert_eq!(app.status, "Only completed downloads can be removed");
         assert!(app.downloads.contains_key("1"));
+        handle_term(
+            &mut app,
+            Event::Key(event::KeyEvent::from(KeyCode::Char('x'))),
+        )
+        .await;
+        assert_eq!(app.status, "No completed downloads to clean");
+        assert!(app.downloads.contains_key("1"));
     }
 
     #[tokio::test]
@@ -439,6 +444,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn download_rows_show_transfer_counters_only_during_transfer() {
+        let mut app = app::tests::test_app();
+        app.on_progress("1".into(), "Finished item".into(), 0, 0, 0.0, false);
+        app.downloads.get_mut("1").unwrap().status = crate::downloads::CHECKING_COMPLETED;
+        app.on_progress("2".into(), "New item".into(), 20, 100, 1.0, false);
+        app.on_progress("1".into(), "Finished item".into(), 50, 100, 0.0, false);
+
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+        let view: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        let checked = view.find("Checking completed · 50.0%").unwrap();
+        let transferring = view.find("Downloading").unwrap();
+        for header in ["Name", "Received", "Total", "Speed", "Status"] {
+            assert!(view.find(header).is_some_and(|index| index < transferring));
+        }
+        assert!(transferring < checked);
+        for (area, target) in &app.mouse_targets {
+            if let MouseTarget::Download(id) = target {
+                let buffer = terminal.backend().buffer();
+                let row: String = (area.x..area.right())
+                    .map(|x| buffer[(x, area.y)].symbol())
+                    .collect();
+                if id == "1" {
+                    assert!(row.contains("Finished item"));
+                    assert!(!row.contains("B/s"));
+                } else {
+                    assert!(row.contains("New item"));
+                    assert!(row.contains("20B") && row.contains("100B") && row.contains("1B/s"));
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn download_rows_use_available_width_and_distinguish_states_by_color() {
+        let mut app = app::tests::test_app();
+        let name = "A particularly long torrent name with several extra words that should fit";
+        app.on_progress("1".into(), name.into(), 20, 100, 1.0, false);
+        app.on_progress("2".into(), "Completed item".into(), 100, 100, 0.0, true);
+        app.on_progress("3".into(), "Verifying item".into(), 50, 100, 0.0, false);
+        app.downloads.get_mut("3").unwrap().status = crate::downloads::VERIFYING;
+        app.on_progress(
+            "4".into(),
+            "Second transfer".into(),
+            1600,
+            3000,
+            800.0,
+            false,
+        );
+
+        for width in [80, 160] {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 24)).unwrap();
+            terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let mut rows = std::collections::HashMap::new();
+            for (area, target) in &app.mouse_targets {
+                if let MouseTarget::Download(id) = target {
+                    let label: String = (area.x..area.right())
+                        .map(|x| buffer[(x, area.y)].symbol())
+                        .collect();
+                    let status_x = area.right() - ((area.width / 3).clamp(12, 28));
+                    rows.insert(id.as_str(), (label, buffer[(status_x, area.y)].fg));
+                }
+            }
+            let (label, downloading) = &rows["1"];
+            assert!(label.contains("20B") && label.contains("100B") && label.contains("1B/s"));
+            let status = |text: &str| {
+                text.find("Downloading")
+                    .map(|index| text[..index].chars().count())
+            };
+            assert_eq!(status(label), status(&rows["4"].0));
+            assert!(status(label).is_some());
+            if width == 80 {
+                assert!(label.contains('…'));
+            } else {
+                assert!(label.contains(name));
+            }
+            assert!(rows["2"].0.contains("✓ Completed item"));
+            assert!(rows["2"].0.trim_end().ends_with("Complete"));
+            assert!(rows["3"].0.contains("Verifying · 50.0%"));
+            assert_ne!(*downloading, rows["2"].1);
+            assert_ne!(*downloading, rows["3"].1);
+            assert_ne!(rows["2"].1, rows["3"].1);
+        }
+    }
+
+    #[tokio::test]
     async fn downloads_can_be_scrolled_and_selected() {
         let mut app = app::tests::test_app();
         for index in 0..8 {
@@ -458,7 +558,7 @@ mod tests {
             handle_term(&mut app, Event::Key(event::KeyEvent::from(KeyCode::Down))).await;
         }
         terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
-        assert_eq!(app.download_selection.as_deref(), Some("7"));
+        assert_eq!(app.download_selection.as_deref(), Some("0"));
         assert_eq!(app.download_offset, 2);
         let (area, _) = app
             .mouse_targets

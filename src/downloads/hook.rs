@@ -66,7 +66,9 @@ mod tests {
             magnet: "unused".into(),
             phase: Phase::Completed,
             hook_done: false,
+            added_at: None,
             files: Vec::new(),
+            verified: None,
             source: "/incomplete/hash".into(),
             destination: "/completed/movie".into(),
         }

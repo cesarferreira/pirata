@@ -1,14 +1,16 @@
 use chrono::DateTime;
-use human_repr::{HumanCount, HumanThroughput};
+use human_repr::HumanCount;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{
-    Block, BorderType, Borders, Cell, Clear, Gauge, Paragraph, Row, Table, Wrap,
+    Block, BorderType, Borders, Cell, Clear, HighlightSpacing, Paragraph, Row, Table, TableState,
+    Wrap,
 };
 
 use super::app::{App, Category, InputMode, View, category_label};
+use crate::downloads::{CHECKING_COMPLETED, SPOT_CHECKING, VERIFYING};
 
 // Dark-canvas palette: teal primary, cyan secondary, purple accent, green
 // highlight, orange link, sky blue, red error, light-gray muted. Borders keep
@@ -24,6 +26,8 @@ const MUTED: Color = Color::Rgb(200, 210, 220);
 const TEXT: Color = Color::Rgb(0xEC, 0xEC, 0xEC);
 const BROWN: Color = Color::Rgb(0xCB, 0xA1, 0x72);
 const SEL_BG: Color = Color::Rgb(0x24, 0x2C, 0x36);
+const VERIFY_COLOR: Color = Color::Rgb(255, 213, 102);
+const METADATA_COLOR: Color = Color::Rgb(191, 166, 255);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MouseTarget {
@@ -55,7 +59,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     app.mouse_targets.clear();
     let show_downloads = !app.downloads.is_empty() || app.input_mode == InputMode::Downloads;
     let dl_height = if show_downloads {
-        (app.downloads.len().clamp(1, 6) as u16) + 2
+        (app.downloads.len().clamp(1, 6) as u16) + if app.downloads.is_empty() { 2 } else { 3 }
     } else {
         0
     };
@@ -329,81 +333,125 @@ fn render_downloads(frame: &mut Frame, app: &mut App, area: Rect) {
             Style::default().fg(PRIMARY).bold(),
         ));
     let inner = block.inner(area);
-    frame.render_widget(block, area);
-
     if app.downloads.is_empty() {
+        frame.render_widget(block, area);
         frame.render_widget(Paragraph::new(" No downloads").fg(MUTED), inner);
         return;
     }
 
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints(vec![Constraint::Length(1); inner.height as usize])
-        .split(inner);
-
-    app.mouse_targets.push((area, MouseTarget::Downloads));
-    let order = app
-        .download_order()
-        .into_iter()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let height = inner.height as usize;
-    let mut offset = app.download_offset.min(order.len().saturating_sub(height));
-    if let Some(index) = order
+    let order = app.download_order();
+    let selected = order
         .iter()
-        .position(|id| Some(id) == app.download_selection.as_ref())
-    {
-        offset = offset.min(index).max((index + 1).saturating_sub(height));
-    } else {
-        offset = 0;
-    }
-    app.download_offset = offset;
-    for (id, row) in order.into_iter().skip(offset).zip(rows.iter()) {
-        let selected = app.download_selection.as_ref() == Some(&id);
-        let download = &app.downloads[&id];
-        app.mouse_targets.push((*row, MouseTarget::Download(id)));
-        let ratio = if download.total > 0 {
-            (download.downloaded as f64 / download.total as f64).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let name = truncate(&download.name, 34);
-        let label = if let Some(error) = &download.error {
-            format!("✗ {name} — {error}")
+        .position(|id| Some(*id) == app.download_selection.as_deref());
+    let mut state = TableState::default()
+        .with_offset(selected.map_or(0, |_| app.download_offset))
+        .with_selected(selected);
+    let number_width = (inner.width / 9).clamp(4, 9);
+    let speed_width = number_width + 2;
+    let status_width = (inner.width / 3).clamp(12, 28);
+    // The table reserves two cells for its selection symbol and five for gaps.
+    let name_width = inner
+        .width
+        .saturating_sub(8 + 2 * number_width + speed_width + status_width);
+    let rows = order.iter().map(|&id| {
+        let download = &app.downloads[id];
+        let downloading =
+            !download.done && download.error.is_none() && download.status == "Downloading";
+        let (marker, status, color) = if let Some(error) = &download.error {
+            ("✗", format!("Failed · {error}"), ERROR)
         } else if download.done {
-            format!("✓ {name} — complete")
+            ("✓", "Complete".into(), HIGHLIGHT)
         } else {
-            format!(
-                "▼ {name} — {} / {} @ {} · {}",
+            match download.status {
+                "Downloading" => ("▼", "Downloading".into(), SKY),
+                VERIFYING | CHECKING_COMPLETED | SPOT_CHECKING => {
+                    let label = match download.status {
+                        CHECKING_COMPLETED => "Checking completed",
+                        SPOT_CHECKING => "Spot-checking",
+                        _ => "Verifying",
+                    };
+                    let status = if download.total > 0 {
+                        let percent =
+                            (download.downloaded as f64 / download.total as f64 * 100.0).min(100.0);
+                        format!("{label} · {percent:.1}%")
+                    } else {
+                        label.into()
+                    };
+                    ("", status, VERIFY_COLOR)
+                }
+                "Resolving metadata" => ("", download.status.into(), METADATA_COLOR),
+                "Finalizing" | "Running completion hook" => ("", download.status.into(), LINK),
+                "Queued to check completed files" => {
+                    ("", "Queued to check completed".into(), MUTED)
+                }
+                _ => ("", download.status.into(), MUTED),
+            }
+        };
+        let (received, total, speed) = if downloading {
+            (
                 human_bytes(download.downloaded),
                 human_bytes(download.total),
-                download.speed.human_throughput_bytes(),
-                download.status
+                format!("{}/s", human_bytes(download.speed as u64)),
             )
-        };
-        let color = if download.error.is_some() {
-            ERROR
-        } else if download.done {
-            HIGHLIGHT
         } else {
-            PRIMARY
+            (String::new(), String::new(), String::new())
         };
-        let label = if selected {
-            format!("▶ {label}")
-        } else {
-            label
-        };
-        let gauge = Gauge::default()
-            .gauge_style(Style::default().fg(color).bg(SEL_BG))
-            .ratio(ratio)
-            .label(Span::styled(
-                label,
-                Style::default()
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD),
-            ));
-        frame.render_widget(gauge, *row);
-    }
+        let number = |value, color| Cell::from(Line::from(value).right_aligned()).fg(color);
+        Row::new([
+            Cell::from(marker).fg(color),
+            Cell::from(truncate_to_width(&download.name, name_width.into())).fg(SKY),
+            number(received, SECONDARY),
+            number(total, SECONDARY),
+            number(speed, HIGHLIGHT),
+            Cell::from(truncate_to_width(&status, status_width.into())).fg(color),
+        ])
+    });
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(number_width),
+            Constraint::Length(number_width),
+            Constraint::Length(speed_width),
+            Constraint::Length(status_width),
+        ],
+    )
+    .header(
+        Row::new([
+            Cell::from(""),
+            Cell::from("Name"),
+            Cell::from(Line::from("Received").right_aligned()),
+            Cell::from(Line::from("Total").right_aligned()),
+            Cell::from(Line::from("Speed").right_aligned()),
+            Cell::from("Status"),
+        ])
+        .fg(ACCENT)
+        .bold(),
+    )
+    .block(block)
+    .row_highlight_style(Style::default().bg(SEL_BG).fg(Color::White).bold())
+    .highlight_symbol(Span::styled("▶ ", Style::default().fg(PRIMARY)))
+    .highlight_spacing(HighlightSpacing::Always)
+    .column_spacing(1);
+
+    frame.render_stateful_widget(table, area, &mut state);
+    let offset = state.offset();
+    let visible = order
+        .iter()
+        .skip(offset)
+        .take(inner.height.saturating_sub(1).into())
+        .enumerate()
+        .map(|(index, &id)| {
+            (
+                Rect::new(inner.x, inner.y + 1 + index as u16, inner.width, 1),
+                MouseTarget::Download(id.to_owned()),
+            )
+        })
+        .collect::<Vec<_>>();
+    app.download_offset = offset;
+    app.mouse_targets.push((area, MouseTarget::Downloads));
+    app.mouse_targets.extend(visible);
 }
 
 fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
@@ -425,7 +473,8 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     } else if app.input_mode == InputMode::Downloads {
         if !app.downloads.is_empty() {
             spans.extend(hint("↑↓/jk", "move"));
-            spans.extend(hint("⌫/Del", "remove completed (keep files)"));
+            spans.extend(hint("⌫/Del", "remove"));
+            spans.extend(hint("x", "clean completed"));
         }
         spans.extend(hint("Esc", "back"));
     } else {
@@ -579,6 +628,10 @@ fn render_help(frame: &mut Frame) {
         key("d", "download the selected torrent"),
         key("F2", "focus downloads"),
         key("⌫ / Delete", "remove a completed download (keep files)"),
+        key(
+            "x",
+            "clean completed while Downloads is focused (keep files)",
+        ),
         key("c  or  y", "copy magnet link to clipboard"),
         key("r", "refresh current view"),
         key("?", "toggle this help"),
@@ -642,6 +695,29 @@ fn truncate(value: &str, max: usize) -> String {
     }
 }
 
+fn truncate_to_width(value: &str, width: usize) -> String {
+    let span = Span::raw(value);
+    if span.width() <= width {
+        return value.into();
+    }
+    if width == 0 {
+        return String::new();
+    }
+
+    let mut remaining = width - 1;
+    let mut truncated = String::new();
+    for grapheme in span.styled_graphemes(Style::default()) {
+        let width = Span::raw(grapheme.symbol).width();
+        if width > remaining {
+            break;
+        }
+        truncated.push_str(grapheme.symbol);
+        remaining -= width;
+    }
+    truncated.push('…');
+    truncated
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -664,5 +740,12 @@ mod tests {
         assert_eq!(truncate("hello", 10), "hello");
         assert_eq!(truncate("hello world", 5), "hell…");
         assert_eq!(truncate("héllö", 10), "héllö");
+    }
+
+    #[test]
+    fn download_names_fit_terminal_cells_without_splitting_graphemes() {
+        assert_eq!(truncate_to_width("映画の名前", 5), "映画…");
+        assert_eq!(truncate_to_width("e\u{301}cole", 3), "e\u{301}c…");
+        assert_eq!(truncate_to_width("映画", 0), "");
     }
 }

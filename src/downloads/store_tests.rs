@@ -35,6 +35,27 @@ fn separates_active_files_from_completed_files_and_state() {
 }
 
 #[test]
+fn keeps_download_order_after_record_updates_and_reopening() {
+    let root = tempfile::tempdir().unwrap();
+    let config = engine(root.path());
+    let store = Store::open(&config, &DownloadsConfig::default()).unwrap();
+    let mut older = store.begin(&request()).unwrap();
+    let mut newer_request = request();
+    newer_request.magnet = format!("magnet:?xt=urn:btih:{}", "0".repeat(40));
+    let newer = store.begin(&newer_request).unwrap();
+    older.added_at = newer
+        .added_at
+        .map(|time| time - std::time::Duration::from_secs(1));
+    store.save(&older).unwrap();
+    drop(store);
+
+    let reopened = Store::open(&config, &DownloadsConfig::default()).unwrap();
+    let records = reopened.records().unwrap();
+    assert_eq!(records[0].info_hash, older.info_hash);
+    assert_eq!(records[1].info_hash, newer.info_hash);
+}
+
+#[test]
 fn promotes_nested_files_without_copying_data_and_retargets_saved_state() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(&engine(root.path()), &DownloadsConfig::default()).unwrap();

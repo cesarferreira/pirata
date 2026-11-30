@@ -10,6 +10,17 @@ All notable changes to this project will be documented in this file.
 - Show separate active and completed download counts.
 - Remove completed downloads from the list with Backspace or Delete while keeping their files.
 - Keep the Downloads pane focused after removing an entry.
+- Show when completed files are checked before seeding and limit transfer counters to the downloading phase.
+- Left-align download rows and show the newest entries first.
+- Press `x` in the Downloads pane to clear completed entries while keeping their files.
+- Show the percentage checked during local verification and display transfer speeds per second.
+- Check restored completed downloads one at a time so unfinished downloads can initialize alongside them.
+- Open the TUI on Trending when launched without a search query.
+- Color download rows by status and fit longer names while keeping transfer details visible.
+- Align download counters, speed, and status on the right.
+- Show downloads in a table styled like Search and Trending.
+- Reuse verified piece maps to spot-check unchanged completed downloads before seeding.
+- Bound the wait for blocking torrent-engine tasks after session shutdown.
 
 ## [0.2.0] - 2026-11-01
 
