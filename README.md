@@ -181,7 +181,7 @@ To remove a completed download, click its row or press `F2` and use the arrow ke
 
 The Downloads pane shows the most recently added items first. With the pane focused, press `x` to clean completed entries in one go. This stops seeding and removes those entries from Pirata's list while keeping the files.
 
-The Downloads table keeps names on the left and puts received bytes, total size, speed, and color-coded status in columns on the right.
+The Downloads table keeps names on the left and puts received bytes, total size, speed, and color-coded status in columns on the right. During verification, the Status column shows check progress and dashes mark unavailable transfer values.
 
 When Pirata reopens completed downloads, it checks them one at a time before seeding, leaving room for checks on unfinished downloads. The verification percentage tracks the local check. Transfer counters appear during **Downloading**.
 

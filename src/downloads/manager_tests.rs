@@ -114,17 +114,20 @@ async fn verifies_real_torrent_data_before_promotion_and_reseeds_from_completed_
         let second = second.clone();
         async move {
             second
-                .download(request, |update| status_tx.send(update.status).unwrap())
+                .download(request, |update| {
+                    status_tx.send((update.status, update.total)).unwrap()
+                })
                 .await
         }
     });
-    assert_eq!(statuses.recv().await, Some(CHECKING_COMPLETED));
+    let total = data.len() as u64;
+    assert_eq!(statuses.recv().await, Some((CHECKING_COMPLETED, total)));
     assert_eq!(
         statuses.recv().await,
-        Some("Queued to check completed files")
+        Some(("Queued to check completed files", total))
     );
     drop(permit);
-    assert_eq!(statuses.recv().await, Some(SPOT_CHECKING));
+    assert_eq!(statuses.recv().await, Some((SPOT_CHECKING, total)));
     let restored = restore.await.unwrap().unwrap();
     assert_eq!(restored, destination);
     assert!(!second.store.source(&record).exists());

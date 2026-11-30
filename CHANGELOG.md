@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file.
 - Color download rows by status and fit longer names while keeping transfer details visible.
 - Align download counters, speed, and status on the right.
 - Show downloads in a table styled like Search and Trending.
+- Show known download sizes during verification and mark unavailable transfer values with dashes.
 - Reuse verified piece maps to spot-check unchanged completed downloads before seeding.
 - Bound the wait for blocking torrent-engine tasks after session shutdown.
 - Stop the terminal input reader before restoring the terminal on quit.

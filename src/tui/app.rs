@@ -584,7 +584,7 @@ impl App {
             Download {
                 name: name.clone(),
                 downloaded: 0,
-                total: 0,
+                total: request.expected_bytes,
                 speed: 0.0,
                 done: false,
                 error: None,
@@ -609,7 +609,7 @@ impl App {
                 Download {
                     name: request.name.clone(),
                     downloaded: 0,
-                    total: 0,
+                    total: request.expected_bytes,
                     speed: 0.0,
                     done: false,
                     error: None,

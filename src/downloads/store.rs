@@ -121,12 +121,19 @@ pub(super) struct PayloadFile {
 }
 
 impl Record {
+    pub fn payload_bytes(&self) -> u64 {
+        self.files
+            .iter()
+            .map(|file| file.len)
+            .fold(0, u64::saturating_add)
+    }
+
     pub fn request(&self) -> DownloadRequest {
         DownloadRequest {
             id: self.id.clone(),
             name: self.name.clone(),
             magnet: self.magnet.clone(),
-            expected_bytes: 0,
+            expected_bytes: self.payload_bytes(),
         }
     }
 }

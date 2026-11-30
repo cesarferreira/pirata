@@ -156,7 +156,11 @@ impl DownloadManager {
         self.detach(&record).await?;
         progress(DownloadProgress {
             downloaded: 0,
-            total: request.expected_bytes,
+            total: if record.files.is_empty() {
+                request.expected_bytes
+            } else {
+                record.payload_bytes()
+            },
             speed: 0.0,
             done: false,
             status: if record.phase == Phase::Completed {
@@ -201,7 +205,7 @@ impl DownloadManager {
                 Err(_) => {
                     progress(DownloadProgress {
                         downloaded: 0,
-                        total: 0,
+                        total: record.payload_bytes(),
                         speed: 0.0,
                         done: false,
                         status: "Queued to check completed files",
@@ -394,7 +398,7 @@ impl DownloadManager {
             fs::write(&bitfield, &saved.pieces)?;
             progress(DownloadProgress {
                 downloaded: 0,
-                total: 0,
+                total: record.payload_bytes(),
                 speed: 0.0,
                 done: false,
                 status: SPOT_CHECKING,
@@ -417,7 +421,7 @@ impl DownloadManager {
         }
         progress(DownloadProgress {
             downloaded: 0,
-            total: 0,
+            total: record.payload_bytes(),
             speed: 0.0,
             done: false,
             status: CHECKING_COMPLETED,

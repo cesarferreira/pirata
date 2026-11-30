@@ -494,6 +494,9 @@ mod tests {
                 if id == "1" {
                     assert!(row.contains("Finished item"));
                     assert!(!row.contains("B/s"));
+                    assert!(row.contains("100B"));
+                    assert!(!row.contains("50B"));
+                    assert_eq!(row.matches('—').count(), 2);
                 } else {
                     assert!(row.contains("New item"));
                     assert!(row.contains("20B") && row.contains("100B") && row.contains("1B/s"));

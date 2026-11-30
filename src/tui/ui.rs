@@ -387,14 +387,20 @@ fn render_downloads(frame: &mut Frame, app: &mut App, area: Rect) {
                 _ => ("", download.status.into(), MUTED),
             }
         };
-        let (received, total, speed) = if downloading {
-            (
-                human_bytes(download.downloaded),
-                human_bytes(download.total),
-                format!("{}/s", human_bytes(download.speed as u64)),
-            )
+        let received = if downloading || download.done {
+            human_bytes(download.downloaded)
         } else {
-            (String::new(), String::new(), String::new())
+            "—".into()
+        };
+        let total = if download.total > 0 {
+            human_bytes(download.total)
+        } else {
+            "—".into()
+        };
+        let speed = if downloading {
+            format!("{}/s", human_bytes(download.speed as u64))
+        } else {
+            "—".into()
         };
         let number = |value, color| Cell::from(Line::from(value).right_aligned()).fg(color);
         Row::new([
