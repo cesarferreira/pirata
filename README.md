@@ -175,7 +175,19 @@ The TUI opens on Trending, which shows the top releases from the last 48 hours. 
 
 Click the search box, Search or Trending tab, category tabs, or a result row. Scroll over results or downloads to move through the list.
 
-Click a result or leave the search box with `Esc`, then press `d` to download the highlighted torrent. The Downloads panel shows separate active and completed counts, and the status line reports startup and errors.
+Click a result or leave the search box with `Esc`, then press `d` to open the **Download to** picker. Use the arrow keys and `Enter` or click a folder to confirm. Press `Esc` to cancel. **Completed** uses the configured `completed_dir` and runs the usual completion hook.
+
+Add named choices to `config.toml`:
+
+```toml
+[downloads.destinations]
+TV = "~/media/tv"
+Movies = "~/media/movies"
+```
+
+Relative paths are based on the download root and `~` expands to your home folder. Pirata creates a selected folder if needed. It must support hardlinks from the incomplete folder on the same filesystem. Named choices place verified files directly in the selected folder and skip the completion hook. Resumed downloads use their saved destination.
+
+The Downloads panel shows separate active and completed counts, and the status line reports startup and errors.
 
 To remove a completed download, click its row or press `F2` and use the arrow keys to select it. Press `Backspace` or `Delete` to stop seeding and remove it from Pirata’s download list. The downloaded files stay on disk. You can remove more entries without pressing `F2` again. Press `Esc` to return to results.
 
@@ -197,7 +209,7 @@ Keys:
 | `g` `G` | Jump to top / bottom |
 | `t` | Switch between Search and Trending |
 | `←` `→` or `Tab` | Previous / next category |
-| `d` | Download the selected torrent |
+| `d` | Open the download folder picker |
 | `c` or `y` | Copy the magnet link to the clipboard |
 | `r` | Refresh the current view |
 | `F2` | Focus the downloads list |

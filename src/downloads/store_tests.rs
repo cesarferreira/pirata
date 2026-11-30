@@ -8,6 +8,7 @@ fn request() -> DownloadRequest {
         name: "Example Download".into(),
         magnet: format!("magnet:?xt=urn:btih:{HASH}"),
         expected_bytes: 100,
+        destination: None,
     }
 }
 
@@ -248,4 +249,33 @@ fn recovery_never_follows_a_completed_directory_symlink() {
     assert!(store.promote(&mut record).is_err());
     assert!(!outside.path().join("file.bin").exists());
     assert!(store.source(&record).join("file.bin").exists());
+}
+
+#[test]
+fn configured_destination_is_used_for_promotion_and_survives_config_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let engine = engine(root.path());
+    let config: DownloadsConfig = toml::from_str("[destinations]\nMovies = 'movies'").unwrap();
+    let store = Store::open(&engine, &config).unwrap();
+    let mut request = request();
+    request.destination = Some("Movies".into());
+    let record = store.begin(&request).unwrap();
+    let destination = root
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join(format!("movies/Example Download [{HASH}]"));
+    assert_eq!(record.destination, destination);
+    assert!(record.hook_done);
+    fs::write(record.source.join("file.bin"), b"verified data").unwrap();
+    drop(store);
+
+    let store = Store::open(&engine, &DownloadsConfig::default()).unwrap();
+    let mut record = store.begin(&record.request()).unwrap();
+    assert_eq!(store.promote(&mut record).unwrap(), destination);
+    store.complete(&mut record).unwrap();
+    assert_eq!(
+        fs::read(destination.join("file.bin")).unwrap(),
+        b"verified data"
+    );
 }

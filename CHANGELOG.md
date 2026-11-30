@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Choose Completed or a configured destination before starting a download in the TUI.
+
 - Add mouse navigation to the terminal UI.
 - Place the Search and Trending tabs beside the search box.
 - Enable download shortcuts when scrolling results and show download failures in the status line.

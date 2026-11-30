@@ -38,6 +38,7 @@ pub enum MouseTarget {
     Result(usize),
     Downloads,
     Download(String),
+    Destination(usize),
 }
 
 fn tab_target(
@@ -93,11 +94,56 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     }
     render_footer(frame, app, chunks[4]);
 
+    if app.destination_picker.is_some() {
+        render_destination_picker(frame, app);
+    }
     if app.show_detail {
         render_detail(frame, app);
     }
     if app.show_help {
         render_help(frame);
+    }
+}
+
+fn render_destination_picker(frame: &mut Frame, app: &mut App) {
+    let Some(picker) = &app.destination_picker else {
+        return;
+    };
+    let screen = frame.area();
+    let width = screen.width.saturating_sub(2).min(80);
+    let height = (picker.folders.len().min(usize::from(screen.height)) as u16)
+        .saturating_add(2)
+        .min(screen.height);
+    let area = Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    );
+    let block = Block::bordered()
+        .border_type(BorderType::Double)
+        .border_style(Style::default().fg(BROWN))
+        .title(" Download to ")
+        .title_bottom(" ↑/↓ Select · Enter Confirm · Esc Cancel ");
+    let inner = block.inner(area);
+    frame.render_widget(Clear, area);
+    frame.render_widget(block, area);
+    let rows = usize::from(inner.height);
+    let offset = (picker.selected + 1).saturating_sub(rows);
+    for (row, (name, path)) in picker.folders.iter().enumerate().skip(offset).take(rows) {
+        let area = Rect::new(inner.x, inner.y + (row - offset) as u16, inner.width, 1);
+        let (marker, style) = if row == picker.selected {
+            ("›", Style::default().fg(PRIMARY).bg(SEL_BG).bold())
+        } else {
+            (" ", Style::default().fg(TEXT))
+        };
+        let label = format!("{marker} {name}  {}", path.display());
+        frame.render_widget(
+            Paragraph::new(truncate_to_width(&label, inner.width.into())).style(style),
+            area,
+        );
+        app.mouse_targets
+            .push((area, MouseTarget::Destination(row)));
     }
 }
 
@@ -495,7 +541,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             },
         ));
         spans.extend(hint("/", "search"));
-        spans.extend(hint("d", "download"));
+        spans.extend(hint("d", "download to…"));
         spans.extend(hint("c", "copy magnet"));
         spans.extend(hint("Enter", "details"));
         if !app.downloads.is_empty() {
@@ -588,7 +634,7 @@ fn render_detail(frame: &mut Frame, app: &App) {
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled("  d ", Style::default().fg(Color::Black).bg(PRIMARY).bold()),
-        Span::styled(" download   ", Style::default().fg(MUTED)),
+        Span::styled(" download to…   ", Style::default().fg(MUTED)),
         Span::styled(" c ", Style::default().fg(Color::Black).bg(LINK).bold()),
         Span::styled(" copy magnet   ", Style::default().fg(MUTED)),
         Span::styled(" Esc ", Style::default().fg(Color::Black).bg(SKY).bold()),
@@ -631,7 +677,7 @@ fn render_help(frame: &mut Frame) {
         key("g  G", "jump to top / bottom"),
         key("t", "switch Search / Trending"),
         key("← →", "previous / next category"),
-        key("d", "download the selected torrent"),
+        key("d", "choose a download folder for the selected torrent"),
         key("F2", "focus downloads"),
         key("⌫ / Delete", "remove a completed download (keep files)"),
         key(
@@ -644,7 +690,7 @@ fn render_help(frame: &mut Frame) {
         key("q", "quit"),
         Line::from(""),
         Line::from(Span::styled(
-            "   Downloads land in the shown output folder.",
+            "   Choose Completed to use the default folder.",
             Style::default().fg(MUTED).add_modifier(Modifier::ITALIC),
         )),
     ];

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs as stdfs;
 use std::path::{Path, PathBuf};
@@ -55,6 +56,8 @@ pub struct LibrqbitConfig {
 pub struct DownloadsConfig {
     pub incomplete_dir: Option<PathBuf>,
     pub completed_dir: Option<PathBuf>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub destinations: BTreeMap<String, PathBuf>,
     pub min_free_space_bytes: u64,
     pub min_free_space_percent: u8,
     pub on_complete: Vec<String>,
@@ -66,6 +69,7 @@ impl Default for DownloadsConfig {
         Self {
             incomplete_dir: None,
             completed_dir: None,
+            destinations: BTreeMap::new(),
             min_free_space_bytes: 1024 * 1024 * 1024,
             min_free_space_percent: 10,
             on_complete: Vec::new(),

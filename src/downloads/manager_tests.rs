@@ -50,6 +50,7 @@ async fn fixture(
         name: "payload.bin".into(),
         magnet: format!("magnet:?xt=urn:btih:{hash}"),
         expected_bytes: data.len() as u64,
+        destination: None,
     };
     let record = manager.store.begin(&request).unwrap();
     manager
@@ -283,6 +284,7 @@ async fn padding_torrents_complete_and_resume_without_requiring_virtual_padding_
         name: "pack".into(),
         magnet: format!("magnet:?xt=urn:btih:{hash}"),
         expected_bytes: 16,
+        destination: None,
     };
     let record = manager.store.begin(&request).unwrap();
     fs::write(

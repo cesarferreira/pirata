@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -16,6 +17,7 @@ pub struct DownloadRequest {
     pub name: String,
     pub magnet: String,
     pub expected_bytes: u64,
+    pub destination: Option<String>,
 }
 
 impl DownloadRequest {
@@ -25,6 +27,7 @@ impl DownloadRequest {
             name: torrent.name.clone(),
             magnet: torrent.resolved_magnet(),
             expected_bytes: torrent.size_bytes,
+            destination: None,
         }
     }
 
@@ -35,6 +38,7 @@ impl DownloadRequest {
             name: hash,
             magnet: magnet.to_owned(),
             expected_bytes: 0,
+            destination: None,
         })
     }
 }
@@ -45,6 +49,7 @@ pub struct DownloadLayout {
     pub incomplete: PathBuf,
     pub completed: PathBuf,
     pub state: PathBuf,
+    pub destinations: BTreeMap<String, PathBuf>,
 }
 
 impl DownloadLayout {
@@ -53,18 +58,35 @@ impl DownloadLayout {
             .download_dir_path()
             .context("download directory is not configured")?;
         let root = expand_home(&root)?;
-        let resolve = |custom: &Option<PathBuf>, default: &str| -> Result<PathBuf> {
-            let path = expand_home(custom.as_deref().unwrap_or(Path::new(default)))?;
-            Ok(if path.is_absolute() {
-                path
-            } else {
-                root.join(path)
-            })
+        let resolve = |path: &Path| -> Result<PathBuf> {
+            let path = expand_home(path)?;
+            Ok(root.join(path))
         };
+        let destinations = config
+            .destinations
+            .iter()
+            .map(|(name, path)| {
+                if name.trim().is_empty() || name.eq_ignore_ascii_case("Completed") || path.as_os_str().is_empty() {
+                    bail!("download destinations require a non-empty name and path; Completed is reserved");
+                }
+                Ok((name.clone(), resolve(path)?))
+            })
+            .collect::<Result<_>>()?;
         Ok(Self {
-            incomplete: resolve(&config.incomplete_dir, "incomplete")?,
-            completed: resolve(&config.completed_dir, "completed")?,
+            incomplete: resolve(
+                config
+                    .incomplete_dir
+                    .as_deref()
+                    .unwrap_or(Path::new("incomplete")),
+            )?,
+            completed: resolve(
+                config
+                    .completed_dir
+                    .as_deref()
+                    .unwrap_or(Path::new("completed")),
+            )?,
             state: root.join(".pirata"),
+            destinations,
             root,
         })
     }
@@ -134,6 +156,7 @@ impl Record {
             name: self.name.clone(),
             magnet: self.magnet.clone(),
             expected_bytes: self.payload_bytes(),
+            destination: None,
         }
     }
 }
@@ -223,17 +246,40 @@ impl Store {
             return self.read(&path);
         }
         let source = self.layout.incomplete.join(&info_hash);
-        let destination =
-            self.layout
-                .completed
-                .join(format!("{} [{}]", safe_name(&request.name), info_hash));
+        let folder = match &request.destination {
+            Some(name) => {
+                let folder = self
+                    .layout
+                    .destinations
+                    .get(name)
+                    .with_context(|| format!("unknown download destination {name:?}"))?;
+                fs::create_dir_all(folder)
+                    .with_context(|| format!("cannot create {}", folder.display()))?;
+                let folder = folder.canonicalize()?;
+                for managed in [&self.layout.incomplete, &self.layout.state] {
+                    if folder.starts_with(managed) || managed.starts_with(&folder) {
+                        bail!(
+                            "download destination must be separate from incomplete and state folders"
+                        );
+                    }
+                }
+                let probe = tempfile::NamedTempFile::new_in(&self.layout.incomplete)?;
+                let target = tempfile::tempdir_in(&folder)?;
+                fs::hard_link(probe.path(), target.path().join("probe")).with_context(|| {
+                    format!("{} must support hardlinks from the incomplete folder on the same filesystem", folder.display())
+                })?;
+                folder
+            }
+            None => self.layout.completed.clone(),
+        };
+        let destination = folder.join(format!("{} [{}]", safe_name(&request.name), info_hash));
         let record = Record {
             info_hash,
             id: request.id.clone(),
             name: request.name.clone(),
             magnet: request.magnet.clone(),
             phase: Phase::Downloading,
-            hook_done: false,
+            hook_done: request.destination.is_some(),
             added_at: Some(SystemTime::now()),
             files: Vec::new(),
             verified: None,

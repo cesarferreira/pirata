@@ -154,6 +154,21 @@ pub enum Msg {
     },
 }
 
+pub struct DestinationPicker {
+    request: DownloadRequest,
+    pub folders: Vec<(String, PathBuf)>,
+    pub selected: usize,
+}
+
+impl DestinationPicker {
+    pub fn move_selection(&mut self, delta: isize) {
+        self.selected = self
+            .selected
+            .saturating_add_signed(delta)
+            .min(self.folders.len() - 1);
+    }
+}
+
 pub struct App {
     pub indexer: Arc<dyn Indexer>,
     pub cache: SearchCache,
@@ -185,6 +200,7 @@ pub struct App {
     /// Whether the torrent detail popup is open.
     pub show_detail: bool,
     pub show_help: bool,
+    pub destination_picker: Option<DestinationPicker>,
     pub should_quit: bool,
 }
 
@@ -232,6 +248,7 @@ impl App {
             download_history: Vec::new(),
             show_detail: false,
             show_help: false,
+            destination_picker: None,
             should_quit: false,
         }
     }
@@ -552,8 +569,7 @@ impl App {
         }
     }
 
-    /// Start downloading the highlighted torrent, or update the status if it is
-    /// already downloading / the session failed to start.
+    /// Pick a destination for the highlighted torrent.
     pub fn download_selected(&mut self) {
         let Some(torrent) = self.selected() else {
             self.status = "Nothing selected to download".into();
@@ -571,11 +587,37 @@ impl App {
             };
             return;
         }
-        let Some(manager) = self.manager.clone() else {
+        let Some(manager) = &self.manager else {
             self.status = "Torrent session unavailable — cannot download".into();
             return;
         };
 
+        let layout = manager.layout();
+        let mut folders = vec![("Completed".into(), layout.completed.clone())];
+        folders.extend(
+            layout
+                .destinations
+                .iter()
+                .map(|(name, path)| (name.clone(), path.clone())),
+        );
+        self.destination_picker = Some(DestinationPicker {
+            request,
+            folders,
+            selected: 0,
+        });
+    }
+
+    pub fn confirm_destination(&mut self, index: usize) {
+        let (Some(picker), Some(manager)) = (self.destination_picker.take(), self.manager.clone())
+        else {
+            return;
+        };
+        let mut request = picker.request;
+        if index != 0 {
+            request.destination = Some(picker.folders[index].0.clone());
+        }
+        let id = request.id.clone();
+        let name = request.name.clone();
         if !self.downloads.contains_key(&id) {
             self.download_history.push(id.clone());
         }

@@ -174,6 +174,17 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
         MouseEventKind::ScrollDown => 1,
         _ => 0,
     };
+    if let Some(picker) = &mut app.destination_picker {
+        if delta != 0 {
+            picker.move_selection(delta);
+        } else if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && let Some(MouseTarget::Destination(index)) = target
+        {
+            app.confirm_destination(index);
+        }
+        return;
+    }
+
     if delta != 0 {
         match target {
             Some(MouseTarget::Downloads | MouseTarget::Download(_)) => {
@@ -236,6 +247,20 @@ async fn handle_term(app: &mut App, event: Event) {
         return;
     };
     if key.kind != KeyEventKind::Press {
+        return;
+    }
+
+    if let Some(picker) = &mut app.destination_picker {
+        match key.code {
+            KeyCode::Esc => app.destination_picker = None,
+            KeyCode::Up | KeyCode::Char('k') => picker.move_selection(-1),
+            KeyCode::Down | KeyCode::Char('j') => picker.move_selection(1),
+            KeyCode::Enter => {
+                let index = picker.selected;
+                app.confirm_destination(index);
+            }
+            _ => {}
+        }
         return;
     }
 
@@ -348,6 +373,50 @@ mod tests {
                 modifiers: KeyModifiers::NONE,
             },
         );
+    }
+
+    #[tokio::test]
+    async fn download_shortcut_opens_a_cancellable_destination_picker() {
+        let root = tempfile::tempdir().unwrap();
+        let engine = LibrqbitConfig {
+            download_dir: Some(root.path().display().to_string()),
+        };
+        let config: DownloadsConfig =
+            toml::from_str("[destinations]\nTV = 'tv'\nMovies = 'movies'").unwrap();
+        let manager = DownloadManager::new(&engine, config).await.unwrap();
+        let mut app = app::tests::test_app();
+        app.manager = Some(manager.clone());
+        app.apply_results(
+            app.generation,
+            View::Search,
+            app::Category::All,
+            Ok(vec![app::tests::torrent("1", "Example", "200")]),
+        );
+        app.input_mode = InputMode::Normal;
+
+        handle_term(
+            &mut app,
+            Event::Key(event::KeyEvent::from(KeyCode::Char('d'))),
+        )
+        .await;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+        let view = terminal.backend().to_string();
+        assert!(view.contains("Download to"));
+        assert!(view.contains("› Completed"));
+        assert!(view.contains("Movies"));
+        assert!(view.contains("TV"));
+        assert!(app.downloads.is_empty());
+
+        handle_term(&mut app, Event::Key(event::KeyEvent::from(KeyCode::Down))).await;
+        terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+        assert!(terminal.backend().to_string().contains("› Movies"));
+        handle_term(&mut app, Event::Key(event::KeyEvent::from(KeyCode::Esc))).await;
+        assert!(app.destination_picker.is_none());
+        assert!(app.downloads.is_empty());
+        assert!(manager.resumable().unwrap().is_empty());
+        manager.shutdown().await;
     }
 
     #[tokio::test]
