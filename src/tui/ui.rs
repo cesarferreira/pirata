@@ -34,6 +34,7 @@ pub enum MouseTarget {
     Search,
     View(View),
     Category(Category),
+    ToggleXxx,
     Results,
     Result(usize),
     Downloads,
@@ -226,12 +227,36 @@ fn render_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let mut spans: Vec<Span> = Vec::new();
-    for (i, cat) in Category::ORDER.iter().enumerate() {
-        if i > 0 {
+    let toggle = Span::styled(
+        if app.show_xxx {
+            " XXX: ON "
+        } else {
+            " XXX: OFF "
+        },
+        Style::default().fg(SKY).bold(),
+    );
+    let toggle_width = 10.min(inner.width);
+    let tabs_area = Rect {
+        width: inner.width - toggle_width,
+        ..inner
+    };
+    let toggle_area = Rect {
+        x: tabs_area.right(),
+        width: toggle_width,
+        ..inner
+    };
+    tab_target(app, toggle_area, &[], &toggle, MouseTarget::ToggleXxx);
+    frame.render_widget(Paragraph::new(toggle).right_aligned(), toggle_area);
+
+    let mut spans = Vec::new();
+    for cat in Category::ORDER {
+        if !app.show_xxx && cat == Category::Porn {
+            continue;
+        }
+        if !spans.is_empty() {
             spans.push(Span::styled("  ", Style::default().fg(MUTED)));
         }
-        let selected = categories_apply && *cat == app.category;
+        let selected = categories_apply && cat == app.category;
         let style = if selected {
             Style::default()
                 .fg(Color::Black)
@@ -244,11 +269,11 @@ fn render_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
         };
         let label = Span::styled(format!(" {} ", cat.title()), style);
         if categories_apply {
-            tab_target(app, inner, &spans, &label, MouseTarget::Category(*cat));
+            tab_target(app, tabs_area, &spans, &label, MouseTarget::Category(cat));
         }
         spans.push(label);
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)), inner);
+    frame.render_widget(Paragraph::new(Line::from(spans)), tabs_area);
 }
 
 fn render_results(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -532,6 +557,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     } else {
         spans.extend(hint("↑↓/jk", "move"));
         spans.extend(hint("←→", "category"));
+        spans.extend(hint("x", "XXX"));
         spans.extend(hint(
             "t",
             if app.view == View::Trending {
@@ -677,6 +703,7 @@ fn render_help(frame: &mut Frame) {
         key("g  G", "jump to top / bottom"),
         key("t", "switch Search / Trending"),
         key("← →", "previous / next category"),
+        key("x", "toggle XXX on Search and Trending"),
         key("d", "choose a download folder for the selected torrent"),
         key("F2", "focus downloads"),
         key("⌫ / Delete", "remove a completed download (keep files)"),

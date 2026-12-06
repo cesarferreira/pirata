@@ -173,6 +173,8 @@ Set the download folder with `pirata setup --download-dir ~/Downloads/torrents`.
 
 The TUI opens on Trending, which shows the top releases from the last 48 hours. Pass a query to open directly on Search, or press `/` to enter a query after launch. The search bar and Search / Trending tabs share the top row, above the category tabs and results. Press `t` to switch tabs. Categories stay on their own row and only filter search. The TUI lists up to 100 results unless you pass `--limit`. Downloads run in-process with librqbit and can overlap.
 
+XXX torrents are hidden in Search and Trending by default. Press `x` or click the XXX toggle in the category row to include them for the current session.
+
 Click the search box, Search or Trending tab, category tabs, or a result row. Scroll over results or downloads to move through the list.
 
 Click a result or leave the search box with `Esc`, then press `d` to open the **Download to** picker. Use the arrow keys and `Enter` or click a folder to confirm. Press `Esc` to cancel. **Completed** uses the configured `completed_dir` and runs the usual completion hook.
@@ -208,6 +210,7 @@ Keys:
 | `PgUp` `PgDn` | Jump by a page |
 | `g` `G` | Jump to top / bottom |
 | `t` | Switch between Search and Trending |
+| `x` | Toggle XXX results in Search and Trending |
 | `←` `→` or `Tab` | Previous / next category |
 | `d` | Open the download folder picker |
 | `c` or `y` | Copy the magnet link to the clipboard |

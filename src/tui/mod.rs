@@ -214,6 +214,7 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
             }
             app.set_view(view);
         }
+        Some(MouseTarget::ToggleXxx) => app.toggle_xxx(),
         Some(MouseTarget::Category(category)) => {
             app.download_selection = None;
             app.input_mode = InputMode::Normal;
@@ -346,6 +347,7 @@ async fn handle_term(app: &mut App, event: Event) {
             KeyCode::Char('d') => app.download_selected(),
             KeyCode::Char('c') | KeyCode::Char('y') => app.copy_magnet(),
             KeyCode::Char('t') => app.toggle_view(),
+            KeyCode::Char('x') => app.toggle_xxx(),
             KeyCode::Char('r') => app.fetch(),
             KeyCode::Enter => {
                 if app.selected().is_some() {
@@ -434,6 +436,7 @@ mod tests {
             assert!(row(0).contains("Search"));
             assert!(row(1).contains("Search") && row(1).contains("Trending"));
             assert!(row(3).contains("Categories"));
+            assert!(row(4).contains("XXX: OFF"));
             click(&mut app, 4, 1);
             assert!(app.input_mode == InputMode::Editing);
             click(&mut app, width - 8, 1);
@@ -443,6 +446,15 @@ mod tests {
             let generation = app.generation;
             click(&mut app, 10, 4);
             assert_eq!(app.generation, generation);
+            click(&mut app, width - 5, 4);
+            terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+            assert!(terminal.backend().to_string().contains("XXX: ON"));
+            handle_term(
+                &mut app,
+                Event::Key(event::KeyEvent::from(KeyCode::Char('x'))),
+            )
+            .await;
+            assert!(!app.show_xxx);
             click(&mut app, width - 18, 1);
             terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
             click(&mut app, 10, 4);

@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Hide XXX torrents in Search and Trending by default and add a toggle to show them.
+
 - Choose Completed or a configured destination before starting a download in the TUI.
 
 - Add mouse navigation to the terminal UI.

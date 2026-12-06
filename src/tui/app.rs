@@ -184,6 +184,7 @@ pub struct App {
     pub input_mode: InputMode,
     pub view: View,
     pub category: Category,
+    pub show_xxx: bool,
 
     pub results: Vec<Torrent>,
     pub table_state: TableState,
@@ -236,6 +237,7 @@ impl App {
                 View::Trending
             },
             category: Category::All,
+            show_xxx: false,
             results: Vec::new(),
             table_state: TableState::default(),
             loading: false,
@@ -358,14 +360,14 @@ impl App {
         let indexer = Arc::clone(&self.indexer);
         let cache = self.cache.clone();
         let tx = self.tx.clone();
-        let limit = self.limit;
-        let sort = self.sort;
+        // Apply the display limit after filtering XXX rows.
+        let limit = usize::MAX;
 
         if view == View::Trending {
             self.loading = true;
             self.status = "Loading popular torrents from the last 48 hours…".into();
             tokio::spawn(async move {
-                let res = load_trending(indexer, cache, limit, sort)
+                let res = load_trending(indexer, cache, limit)
                     .await
                     .map_err(|error| error.to_string());
                 let _ = tx.send(Msg::Results(generation, view, category, res));
@@ -387,7 +389,7 @@ impl App {
             other => format!("Browsing {}…", other.title()),
         };
         tokio::spawn(async move {
-            let res = load_results(indexer, cache, &query, limit, sort)
+            let res = load_results(indexer, cache, &query, limit)
                 .await
                 .map_err(|error| error.to_string());
             let _ = tx.send(Msg::Results(generation, view, category, res));
@@ -412,7 +414,16 @@ impl App {
                 if torrents.len() == 1 && torrents[0].id == "0" {
                     torrents.clear();
                 }
-                self.results = torrents;
+                if !self.show_xxx {
+                    torrents.retain(|torrent| {
+                        !torrent
+                            .category
+                            .as_deref()
+                            .is_some_and(|code| code.starts_with('5'))
+                    });
+                }
+                torrents.truncate(self.limit);
+                self.results = sort_results(torrents, self.sort);
                 if self.results.is_empty() {
                     self.table_state.select(None);
                     self.status = match view {
@@ -444,7 +455,7 @@ impl App {
     }
 
     pub fn set_category(&mut self, category: Category) {
-        if self.category != category {
+        if self.category != category && (self.show_xxx || category != Category::Porn) {
             self.category = category;
             self.input_mode = InputMode::Normal;
             self.fetch();
@@ -456,7 +467,22 @@ impl App {
             self.status = "Categories filter search. Press t for the Search tab.".into();
             return;
         }
-        self.set_category(self.category.cycle(delta));
+        let mut category = self.category.cycle(delta);
+        if !self.show_xxx && category == Category::Porn {
+            category = category.cycle(delta.signum());
+        }
+        self.set_category(category);
+    }
+
+    pub fn toggle_xxx(&mut self) {
+        self.show_xxx = !self.show_xxx;
+        if !self.show_xxx && self.category == Category::Porn {
+            self.category = Category::All;
+        }
+        self.input_mode = InputMode::Normal;
+        self.results.clear();
+        self.table_state.select(None);
+        self.fetch();
     }
 
     pub fn toggle_view(&mut self) {
@@ -730,16 +756,15 @@ async fn load_trending(
     indexer: Arc<dyn Indexer>,
     cache: SearchCache,
     limit: usize,
-    sort: SearchSort,
 ) -> Result<Vec<Torrent>> {
     const KEY: &str = "trending:48h";
     if let Ok(Some(results)) = cache.get(KEY, limit).await {
-        return Ok(sort_results(results, sort));
+        return Ok(results);
     }
 
     let results = indexer.trending(limit).await?;
     let _ = cache.put(KEY, limit, &results).await;
-    Ok(sort_results(results, sort))
+    Ok(results)
 }
 
 async fn load_results(
@@ -747,15 +772,14 @@ async fn load_results(
     cache: SearchCache,
     query: &str,
     limit: usize,
-    sort: SearchSort,
 ) -> Result<Vec<Torrent>> {
     if let Ok(Some(results)) = cache.get(query, limit).await {
-        return Ok(sort_results(results, sort));
+        return Ok(results);
     }
 
     let results = indexer.search(query, limit).await?;
     let _ = cache.put(query, limit, &results).await;
-    Ok(sort_results(results, sort))
+    Ok(results)
 }
 
 #[cfg(test)]
@@ -1089,6 +1113,38 @@ pub(super) mod tests {
         assert!(view.contains("Downloading-A"));
         assert!(view.contains("Downloading-B"));
         assert!(view.contains("Downloading-C"));
+    }
+
+    #[tokio::test]
+    async fn xxx_toggle_filters_search_and_trending_before_the_limit() {
+        for view in [View::Search, View::Trending] {
+            let mut app = app_with_query(Some("example".into()));
+            app.view = view;
+            app.limit = 2;
+            let results = vec![
+                torrent("1", "Adult category", "500"),
+                torrent("2", "Adult subcategory", "505"),
+                torrent("3", "Video", "200"),
+                torrent("4", "Audio", "101"),
+            ];
+
+            assert!(!app.show_xxx);
+            app.apply_results(app.generation, view, Category::All, Ok(results.clone()));
+            assert_eq!(app.results.len(), 2);
+            assert_eq!(app.results[0].id, "3");
+            assert_eq!(app.results[1].id, "4");
+
+            app.toggle_xxx();
+            app.apply_results(app.generation, view, Category::All, Ok(results.clone()));
+            assert_eq!(app.results.len(), 2);
+            assert_eq!(app.results[0].id, "1");
+            assert_eq!(app.results[1].id, "2");
+
+            let previous_generation = app.generation;
+            app.toggle_xxx();
+            app.apply_results(previous_generation, view, Category::All, Ok(results));
+            assert!(app.results.is_empty());
+        }
     }
 
     #[test]
