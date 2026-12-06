@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-06
+
+- Update Rust dependencies, including the fix for the yanked pin-project-lite release.
+
 - Hide XXX torrents in Search and Trending by default and add a toggle to show them.
 
 - Choose Completed or a configured destination before starting a download in the TUI.
