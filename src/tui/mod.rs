@@ -46,8 +46,36 @@ pub async fn run(
     let engine = LibrqbitConfig {
         download_dir: Some(output_dir.display().to_string()),
     };
-    let manager = DownloadManager::new(&engine, DownloadsConfig::default()).await?;
-    run_with_manager(manager, indexer, cache, initial_query, limit, sort).await
+    run_with_config(
+        engine,
+        DownloadsConfig::default(),
+        indexer,
+        cache,
+        initial_query,
+        limit,
+        sort,
+    )
+    .await
+}
+
+pub(crate) async fn run_with_config(
+    engine: LibrqbitConfig,
+    downloads: DownloadsConfig,
+    indexer: Arc<dyn Indexer>,
+    cache: SearchCache,
+    initial_query: Option<String>,
+    limit: usize,
+    sort: SearchSort,
+) -> Result<()> {
+    run_with_downloads(
+        async move { DownloadManager::new(&engine, downloads).await },
+        indexer,
+        cache,
+        initial_query,
+        limit,
+        sort,
+    )
+    .await
 }
 
 pub async fn run_with_manager(
@@ -58,25 +86,40 @@ pub async fn run_with_manager(
     limit: usize,
     sort: SearchSort,
 ) -> Result<()> {
-    let output_dir = manager.layout().root.clone();
+    run_with_downloads(
+        async { Ok(manager) },
+        indexer,
+        cache,
+        initial_query,
+        limit,
+        sort,
+    )
+    .await
+}
 
+async fn run_with_downloads(
+    manager: impl Future<Output = Result<Arc<DownloadManager>>>,
+    indexer: Arc<dyn Indexer>,
+    cache: SearchCache,
+    initial_query: Option<String>,
+    limit: usize,
+    sort: SearchSort,
+) -> Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Msg>();
     let mut app = App::new(
         indexer,
         cache,
         limit,
         sort,
-        Some(manager.clone()),
-        output_dir,
+        None,
+        PathBuf::new(),
         tx.clone(),
         initial_query,
     );
-    if let Err(error) = app.resume_downloads() {
-        manager.shutdown().await;
-        return Err(error);
-    }
+    app.download_startup_status = Some("Starting downloads…".into());
     app.fetch();
 
+    let mut starting_manager = None;
     let mut terminal = ratatui::init();
     let stop_input = Arc::new(AtomicBool::new(false));
     let mut input_thread = None;
@@ -84,7 +127,29 @@ pub async fn run_with_manager(
         execute!(std::io::stdout(), EnableMouseCapture)?;
         input_thread = Some(spawn_input_thread(tx, stop_input.clone()));
         terminal.draw(|frame| ui::render(frame, &mut app))?;
-        while let Some(msg) = rx.recv().await {
+        let startup = async {
+            let manager = manager.await?;
+            let worker_manager = Arc::clone(&manager);
+            starting_manager = Some(Arc::clone(&manager));
+            let requests = tokio::task::spawn_blocking(move || worker_manager.resumable())
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|requests| requests);
+            Ok((manager, requests))
+        };
+        tokio::pin!(startup);
+        let mut starting = true;
+        loop {
+            let msg = tokio::select! {
+                result = &mut startup, if starting => {
+                    starting = false;
+                    app.finish_download_startup(result);
+                    terminal.draw(|frame| ui::render(frame, &mut app))?;
+                    continue;
+                }
+                msg = rx.recv() => msg,
+            };
+            let Some(msg) = msg else { break };
             match msg {
                 Msg::Term(event) => handle_term(&mut app, event).await,
                 Msg::Results(generation, view, category, res) => {
@@ -121,7 +186,9 @@ pub async fn run_with_manager(
     }
     let mouse_result = execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
-    manager.shutdown().await;
+    if let Some(manager) = starting_manager {
+        manager.shutdown().await;
+    }
     result?;
     mouse_result.map_err(|error| anyhow!(error))
 }

@@ -176,6 +176,7 @@ pub struct App {
     pub sort: SearchSort,
     pub manager: Option<Arc<DownloadManager>>,
     pub output_dir: PathBuf,
+    pub download_startup_status: Option<String>,
     pub tx: UnboundedSender<Msg>,
 
     pub query: String,
@@ -227,6 +228,7 @@ impl App {
             sort,
             manager,
             output_dir,
+            download_startup_status: None,
             tx,
             query,
             cursor,
@@ -614,7 +616,9 @@ impl App {
             return;
         }
         let Some(manager) = &self.manager else {
-            self.status = "Torrent session unavailable — cannot download".into();
+            if self.download_startup_status.is_none() {
+                self.status = "Torrent session unavailable — cannot download".into();
+            }
             return;
         };
 
@@ -663,11 +667,29 @@ impl App {
         spawn_download(manager, request, self.tx.clone());
     }
 
-    pub fn resume_downloads(&mut self) -> Result<()> {
-        let Some(manager) = self.manager.clone() else {
-            return Ok(());
+    pub fn finish_download_startup(
+        &mut self,
+        result: Result<(Arc<DownloadManager>, Result<Vec<DownloadRequest>>)>,
+    ) {
+        let (manager, requests) = match result {
+            Ok(ready) => ready,
+            Err(error) => {
+                self.download_startup_status = Some(format!("Downloads unavailable: {error:#}"));
+                return;
+            }
         };
-        for request in manager.resumable()? {
+        self.output_dir = manager.layout().root.clone();
+        self.manager = Some(Arc::clone(&manager));
+        self.download_startup_status = None;
+        let requests = match requests {
+            Ok(requests) => requests,
+            Err(error) => {
+                self.download_startup_status =
+                    Some(format!("Could not restore downloads: {error:#}"));
+                return;
+            }
+        };
+        for request in requests {
             if self.downloads.contains_key(&request.id) {
                 continue;
             }
@@ -686,7 +708,6 @@ impl App {
             );
             spawn_download(manager.clone(), request, self.tx.clone());
         }
-        Ok(())
     }
 
     /// Copy the highlighted torrent's magnet link to the system clipboard.
@@ -1145,6 +1166,33 @@ pub(super) mod tests {
             app.apply_results(previous_generation, view, Category::All, Ok(results));
             assert!(app.results.is_empty());
         }
+    }
+
+    #[test]
+    fn download_startup_failure_keeps_search_usable() {
+        let mut app = test_app();
+        app.download_startup_status = Some("Starting downloads…".into());
+        app.apply_results(
+            app.generation,
+            View::Search,
+            Category::All,
+            Ok(vec![torrent("9", "Available", "200")]),
+        );
+        app.finish_download_startup(Err(anyhow::anyhow!("download folder unavailable")));
+        app.download_selected();
+
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 32)).unwrap();
+        terminal
+            .draw(|frame| super::super::ui::render(frame, &mut app))
+            .unwrap();
+        let view = terminal.backend().to_string();
+        assert!(view.contains("Available"), "{view}");
+        assert!(
+            view.contains("Downloads unavailable: download folder unavailable"),
+            "{view}"
+        );
+        assert!(app.destination_picker.is_none());
     }
 
     #[test]

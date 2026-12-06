@@ -13,7 +13,7 @@ use crate::downloader::Downloader;
 use crate::downloader::librqbit::LibrqbitDownloader;
 use crate::downloader::system::SystemDownloader;
 use crate::downloader::transmission::TransmissionDownloader;
-use crate::downloads::{DownloadLayout, DownloadManager};
+use crate::downloads::DownloadLayout;
 use crate::indexer::Indexer;
 use crate::indexer::pirate_bay::PirateBayIndexer;
 use crate::model::{DownloaderKind, IndexerKind, SearchSort, Torrent, sort_results};
@@ -298,13 +298,12 @@ impl App {
             bail!("--open is not supported with the tui command");
         }
 
-        let manager =
-            DownloadManager::new(&self.config.librqbit, self.config.downloads.clone()).await?;
         let indexer: Arc<dyn Indexer> = Arc::from(self.indexer(indexer_kind)?);
         let limit = args.limit.unwrap_or(100);
 
-        crate::tui::run_with_manager(
-            manager,
+        crate::tui::run_with_config(
+            self.config.librqbit.clone(),
+            self.config.downloads.clone(),
             indexer,
             cache.clone(),
             args.query,

@@ -64,12 +64,18 @@ impl DownloadManager {
         config: DownloadsConfig,
         mut options: SessionOptions,
     ) -> Result<Arc<Self>> {
-        let store = Store::open(engine, &config)?;
-        // The engine needs persistence to load piece maps. A fresh session database
-        // leaves torrent restoration and output paths under Pirata's control.
-        let engine_state = tempfile::Builder::new()
-            .prefix("pirata-engine-")
-            .tempdir()?;
+        let engine = engine.clone();
+        let store_config = config.clone();
+        let (store, engine_state) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let store = Store::open(&engine, &store_config)?;
+            // The engine needs persistence to load piece maps. A fresh session database
+            // leaves torrent restoration and output paths under Pirata's control.
+            let engine_state = tempfile::Builder::new()
+                .prefix("pirata-engine-")
+                .tempdir()?;
+            Ok((store, engine_state))
+        })
+        .await??;
         if let Some(dht) = &mut options.dht {
             dht.persistence = None;
         }

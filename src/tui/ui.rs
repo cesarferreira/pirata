@@ -580,7 +580,10 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(Line::from(spans)), rows[0]);
 
     let status_line = Line::from(vec![Span::styled(
-        format!("{}  ", app.status),
+        match &app.download_startup_status {
+            Some(download_status) => format!("{download_status}  ·  {}", app.status),
+            None => app.status.clone(),
+        },
         Style::default().fg(ACCENT),
     )])
     .alignment(Alignment::Left);

@@ -171,7 +171,7 @@ pirata tui "ubuntu 24.04" --sort seeders
 
 Set the download folder with `pirata setup --download-dir ~/Downloads/torrents`.
 
-The TUI opens on Trending, which shows the top releases from the last 48 hours. Pass a query to open directly on Search, or press `/` to enter a query after launch. The search bar and Search / Trending tabs share the top row, above the category tabs and results. Press `t` to switch tabs. Categories stay on their own row and only filter search. The TUI lists up to 100 results unless you pass `--limit`. Downloads run in-process with librqbit and can overlap.
+The TUI opens on Trending, which shows the top releases from the last 48 hours. Pass a query to open directly on Search, or press `/` to enter a query after launch. The search bar and Search / Trending tabs share the top row, above the category tabs and results. Press `t` to switch tabs. Categories stay on their own row and only filter search. The TUI lists up to 100 results unless you pass `--limit`. Downloads run in-process with librqbit and can overlap. Search and Trending are available while Pirata starts the download engine and restores saved downloads.
 
 XXX torrents are hidden in Search and Trending by default. Press `x` or click the XXX toggle in the category row to include them for the current session.
 

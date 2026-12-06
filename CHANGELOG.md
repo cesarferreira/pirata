@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Open Search and Trending while the download engine starts and restores saved downloads.
+
 ## [0.3.0] - 2026-12-06
 
 - Update Rust dependencies, including the fix for the yanked pin-project-lite release.
