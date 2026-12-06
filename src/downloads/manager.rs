@@ -70,7 +70,9 @@ impl DownloadManager {
         let engine_state = tempfile::Builder::new()
             .prefix("pirata-engine-")
             .tempdir()?;
-        options.disable_dht_persistence = true;
+        if let Some(dht) = &mut options.dht {
+            dht.persistence = None;
+        }
         options.fastresume = true;
         options.persistence = Some(SessionPersistenceConfig::Json {
             folder: Some(engine_state.path().to_owned()),
@@ -256,13 +258,14 @@ impl DownloadManager {
         }
         let total = metadata
             .info
-            .iter_file_lengths()?
+            .iter_file_lengths()
             .try_fold(0u64, |sum, length| {
                 sum.checked_add(length).context("torrent size overflow")
             })?;
         if record.phase == Phase::Downloading
             && let Some(name) = metadata
                 .info
+                .info()
                 .name
                 .as_ref()
                 .and_then(|name| std::str::from_utf8(name.as_ref()).ok())
@@ -277,15 +280,13 @@ impl DownloadManager {
         self.store.save_torrent(record, &metadata.torrent_bytes)?;
         record.files = metadata
             .info
-            .iter_file_details()?
+            .iter_file_details()
             .filter(|file| !file.attrs().padding)
-            .map(|file| {
-                Ok(PayloadFile {
-                    path: file.filename.to_pathbuf()?,
-                    len: file.len,
-                })
+            .map(|file| PayloadFile {
+                path: file.filename.to_pathbuf(),
+                len: file.len,
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect();
         self.store.save(record)?;
         if fs::read_dir(&source)?.next().is_none() {
             self.reserve(record, total)?;
@@ -495,7 +496,7 @@ impl DownloadManager {
                     }
                     _ = ticks.tick() => {
                         let stats = handle.stats();
-                        if matches!(stats.state, TorrentStatsState::Initializing) {
+                        if matches!(stats.state, TorrentStatsState::Initializing { .. }) {
                             progress(DownloadProgress {
                                 downloaded: stats.progress_bytes,
                                 total: stats.total_bytes,

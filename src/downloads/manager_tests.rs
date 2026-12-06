@@ -9,7 +9,7 @@ async fn manager(root: &Path, config: DownloadsConfig) -> Arc<DownloadManager> {
         &engine,
         config,
         SessionOptions {
-            disable_dht: true,
+            dht: None,
             ..SessionOptions::default()
         },
     )
@@ -41,6 +41,7 @@ async fn fixture(
             piece_length: Some(16384),
             ..Default::default()
         },
+        &librqbit::spawn_utils::BlockingSpawner::new(1),
     )
     .await
     .unwrap();
@@ -275,7 +276,7 @@ async fn padding_torrents_complete_and_resume_without_requiring_virtual_padding_
     let mut info = b"d5:filesld6:lengthi11e4:pathl11:payload.bineed4:attr1:p6:lengthi5e4:pathl4:.pad1:5eee4:name4:pack12:piece lengthi16384e6:pieces20:".to_vec();
     info.extend_from_slice(&Sha1::digest(&payload));
     info.push(b'e');
-    let hash = format!("{:x}", Sha1::digest(&info));
+    let hash = hex::encode(Sha1::digest(&info));
     let mut torrent = b"d4:info".to_vec();
     torrent.extend_from_slice(&info);
     torrent.push(b'e');
@@ -322,6 +323,7 @@ async fn downloads_from_a_local_peer_then_promotes_and_keeps_a_seeding_handle() 
             piece_length: Some(16384),
             ..Default::default()
         },
+        &librqbit::spawn_utils::BlockingSpawner::new(1),
     )
     .await
     .unwrap();
@@ -329,9 +331,11 @@ async fn downloads_from_a_local_peer_then_promotes_and_keeps_a_seeding_handle() 
     let seeder = Session::new_with_opts(
         seed_root.clone(),
         SessionOptions {
-            disable_dht: true,
-            disable_dht_persistence: true,
-            listen_port_range: Some(24000..26000),
+            dht: None,
+            listen: Some(librqbit::ListenerOptions {
+                listen_addr: ([127, 0, 0, 1], 0).into(),
+                ..Default::default()
+            }),
             ..Default::default()
         },
     )
@@ -355,7 +359,7 @@ async fn downloads_from_a_local_peer_then_promotes_and_keeps_a_seeding_handle() 
     seed.wait_until_initialized().await.unwrap();
     assert!(seed.stats().finished);
     seeder.unpause(&seed).await.unwrap();
-    let seed_port = seeder.tcp_listen_port().unwrap();
+    let seed_port = seeder.listen_addr().unwrap().port();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let tracker_url = format!("http://{}/announce", listener.local_addr().unwrap());
@@ -388,7 +392,7 @@ async fn downloads_from_a_local_peer_then_promotes_and_keeps_a_seeding_handle() 
         &engine,
         config,
         SessionOptions {
-            disable_dht: true,
+            dht: None,
             trackers: [reqwest::Url::parse(&tracker_url).unwrap()]
                 .into_iter()
                 .collect(),

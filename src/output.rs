@@ -13,7 +13,7 @@ pub fn print_json<T: Serialize>(value: &T) -> Result<()> {
 pub fn print_search_table(results: &[Torrent]) {
     let mut table = Table::new();
     table
-        .load_preset(UTF8_FULL)
+        .load_style(UTF8_FULL)
         .set_content_arrangement(ContentArrangement::DynamicFullWidth)
         .set_header(vec!["ID", "Name", "Seeders", "Leechers", "Size", "Status"]);
 
@@ -63,7 +63,7 @@ pub fn print_torrent_info(torrent: &Torrent) {
 pub fn print_tracked_downloads(downloads: &[TrackedDownload]) {
     let mut table = Table::new();
     table
-        .load_preset(UTF8_FULL)
+        .load_style(UTF8_FULL)
         .set_content_arrangement(ContentArrangement::DynamicFullWidth)
         .set_header(vec!["Status", "Name", "Path"]);
 

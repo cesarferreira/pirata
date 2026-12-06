@@ -54,7 +54,7 @@ impl SearchCache {
         let mut hasher = Sha1::new();
         hasher.update(query.as_bytes());
         hasher.update(limit.to_string().as_bytes());
-        let digest = format!("{:x}", hasher.finalize());
+        let digest = hex::encode(hasher.finalize());
         self.dir.join(format!("{digest}.json"))
     }
 
