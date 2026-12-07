@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-07
+
 - Open Search and Trending while the download engine starts and restores saved downloads.
 
 ## [0.3.0] - 2026-12-06
